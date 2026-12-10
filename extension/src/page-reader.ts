@@ -145,12 +145,21 @@ const FORM_INPUT_FUNCTION = `function (value) {
     "; use click or type instead");
 }`;
 
-/** Runs in the page; returns the main readable text. */
-const GET_TEXT_EXPRESSION = `(() => {
-  const clean = (t) => t.split("\\n").map((l) => l.replace(/[ \\t\\u00a0]+/g, " ").trim()).join("\\n")
-    .replace(/\\n{3,}/g, "\\n\\n").trim();
+/**
+ * Runs in the page (it is serialised, so it must stay self-contained):
+ * returns the main readable text. Shared by Chrome (Runtime.evaluate) and
+ * Firefox (scripting.executeScript).
+ */
+export function readPageText(): { title: string; url: string; source: string; text: string } {
+  const clean = (t: string) =>
+    t
+      .split("\n")
+      .map((l) => l.replace(/[ \t\u00a0]+/g, " ").trim())
+      .join("\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
   const body = document.body ? clean(document.body.innerText) : "";
-  const candidates = Array.from(document.querySelectorAll("main, [role=main], article"));
+  const candidates = Array.from(document.querySelectorAll<HTMLElement>("main, [role=main], article"));
   let main = "";
   for (const el of candidates) {
     const t = clean(el.innerText || "");
@@ -159,7 +168,32 @@ const GET_TEXT_EXPRESSION = `(() => {
   // Prefer the main region unless it holds only a sliver of the page.
   const useMain = main.length > 0 && main.length >= body.length * 0.3;
   return { title: document.title, url: location.href, source: useMain ? "main" : "body", text: useMain ? main : body };
-})()`;
+}
+
+const GET_TEXT_EXPRESSION = `(${readPageText.toString()})()`;
+
+/** Validate get_text params: the character limit. */
+export function getTextLimit(params: GetTextParams): number {
+  return maxChars(params.maxChars);
+}
+
+/** The get_text result for what readPageText returned. */
+export function getTextResult(
+  tabId: number,
+  value: { title: string; url: string; source: string; text: string },
+  limit: number,
+): GetTextResult {
+  const { title, url, source, text } = value;
+  const truncated = text.length > limit;
+  return {
+    tabId,
+    url,
+    title,
+    source,
+    text: truncated ? `${text.slice(0, limit)}\n… truncated at ${limit} of ${text.length} chars` : text,
+    truncated,
+  };
+}
 
 export class PageReader {
   private readonly snapshots = new Map<number, TabSnapshot>();
@@ -388,7 +422,7 @@ export class PageReader {
 
   async getText(params: unknown): Promise<GetTextResult> {
     const p = (params ?? {}) as GetTextParams;
-    const limit = maxChars(p.maxChars);
+    const limit = getTextLimit(p);
     const tabId = await this.tabId(p);
     const { result, exceptionDetails } = await this.sessions.send<{
       result: { value?: { title: string; url: string; source: string; text: string } };
@@ -397,16 +431,7 @@ export class PageReader {
     if (exceptionDetails || !result.value) {
       throw new MethodError(ErrorCodes.Internal, `could not read the page text: ${exceptionDetails?.text ?? "no result"}`);
     }
-    const { title, url, source, text } = result.value;
-    const truncated = text.length > limit;
-    return {
-      tabId,
-      url,
-      title,
-      source,
-      text: truncated ? `${text.slice(0, limit)}\n… truncated at ${limit} of ${text.length} chars` : text,
-      truncated,
-    };
+    return getTextResult(tabId, result.value, limit);
   }
 
   private async assertNotSensitive(tabId: number, ref: string, target: RefTarget): Promise<void> {

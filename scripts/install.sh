@@ -7,6 +7,9 @@
 #   --user-data-dir DIR  register only for the browser profile in DIR (writes
 #                        DIR/NativeMessagingHosts/); used by tests so the real
 #                        browser config is never touched
+#   --firefox-hosts-dir DIR  write the Firefox host manifest into DIR (default
+#                        ~/.mozilla/native-messaging-hosts; with
+#                        --user-data-dir, only when given)
 #   --no-build           skip `npm run build` (dist/ must already exist)
 #   --uninstall          remove the files this script wrote, then exit
 #   --print-config       only print the Hermes MCP config snippet, then exit
@@ -21,10 +24,12 @@ set -euo pipefail
 
 HOST_NAME="com.sudipnext.hermes_chrome_control"
 LAUNCHER_NAME="hermes-chrome-control-host"
+GECKO_ID="hermes-chrome-control@sudipnext.github.io"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 mcp_entry="$repo_root/mcp-server/dist/main.js"
 
 user_data_dir=""
+firefox_dir=""
 build=1
 uninstall=0
 print_only=0
@@ -36,10 +41,15 @@ while [[ $# -gt 0 ]]; do
       shift 2
       ;;
     --user-data-dir=*) user_data_dir="${1#*=}"; shift ;;
+    --firefox-hosts-dir)
+      [[ $# -ge 2 ]] || { echo "--firefox-hosts-dir needs a directory" >&2; exit 2; }
+      firefox_dir="$2"
+      shift 2
+      ;;
     --no-build) build=0; shift ;;
     --uninstall) uninstall=1; shift ;;
     --print-config) print_only=1; shift ;;
-    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -53,6 +63,7 @@ else
     "$config_home/google-chrome/NativeMessagingHosts"
     "$config_home/chromium/NativeMessagingHosts"
   )
+  [[ -n "$firefox_dir" ]] || firefox_dir="$HOME/.mozilla/native-messaging-hosts"
 fi
 
 if [[ $uninstall -eq 1 ]]; then
@@ -63,6 +74,10 @@ if [[ $uninstall -eq 1 ]]; then
     # Drop the directory only if we left it empty.
     rmdir "$dir" 2>/dev/null || true
   done
+  if [[ -n "$firefox_dir" && -e "$firefox_dir/$HOST_NAME.json" ]]; then
+    rm -f "$firefox_dir/$HOST_NAME.json" "$firefox_dir/$LAUNCHER_NAME" && echo "removed $firefox_dir/$HOST_NAME.json"
+    rmdir "$firefox_dir" 2>/dev/null || true
+  fi
   exit 0
 fi
 
@@ -104,7 +119,7 @@ fi
 host_entry="$repo_root/native-host/dist/main.js"
 [[ -f "$host_entry" ]] || { echo "missing $host_entry; run without --no-build" >&2; exit 1; }
 [[ -f "$mcp_entry" ]] || { echo "missing $mcp_entry; run without --no-build" >&2; exit 1; }
-[[ -f "$repo_root/extension/dist/manifest.json" ]] || { echo "missing extension/dist; run without --no-build" >&2; exit 1; }
+[[ -f "$repo_root/extension/dist/chrome/manifest.json" ]] || { echo "missing extension/dist/chrome; run without --no-build" >&2; exit 1; }
 
 # The ID Chrome derives from the manifest "key" (see scripts/gen-key.sh).
 extension_id="$("$node_bin" -e 'process.stdout.write(require(process.argv[1]).key)' \
@@ -132,11 +147,34 @@ EOF
   echo "registered $dir/$HOST_NAME.json"
 done
 
+if [[ -n "$firefox_dir" ]]; then
+  mkdir -p "$firefox_dir"
+  launcher="$firefox_dir/$LAUNCHER_NAME"
+  cat > "$launcher" <<EOF
+#!/bin/sh
+# Written by hermes-chrome-control scripts/install.sh
+exec "$node_bin" "$host_entry" "\$@"
+EOF
+  chmod 755 "$launcher"
+  cat > "$firefox_dir/$HOST_NAME.json" <<EOF
+{
+  "name": "$HOST_NAME",
+  "description": "Hermes Chrome Control native messaging host",
+  "path": "$launcher",
+  "type": "stdio",
+  "allowed_extensions": ["$GECKO_ID"]
+}
+EOF
+  echo "registered $firefox_dir/$HOST_NAME.json"
+fi
+
 cat <<EOF
 
 Extension ID: $extension_id
 Load the extension: chrome://extensions → Developer mode → Load unpacked →
-  $repo_root/extension/dist
+  $repo_root/extension/dist/chrome
+Firefox 139+: about:debugging → This Firefox → Load Temporary Add-on →
+  $repo_root/extension/dist/firefox/manifest.json
 
 EOF
 print_hermes_config

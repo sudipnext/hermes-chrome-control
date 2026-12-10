@@ -20,8 +20,12 @@ import {
   type PingResult,
   type ReadPageResult,
   type ScreenshotResult,
+  BROWSERS,
+  BROWSER_LABELS,
+  type BrowserName,
 } from "@hermes-chrome-control/shared";
-import { BridgeError, type SocketBridge } from "./bridge.js";
+import { BridgeError, SocketBridge } from "./bridge.js";
+import { BrowserRouter } from "./router.js";
 
 /** Extra time the server waits beyond a navigation timeout for the reply itself. */
 const REPLY_MARGIN_MS = 5_000;
@@ -62,7 +66,8 @@ const timeoutMs = z
   .describe(`How long to wait for the page to load, in ms (default ${DEFAULT_NAVIGATION_TIMEOUT_MS})`);
 
 export interface ToolContext {
-  bridge: SocketBridge;
+  /** Every browser's socket, or one bridge (taken as Chrome). */
+  bridge: SocketBridge | BrowserRouter;
   serverVersion: string;
 }
 
@@ -74,8 +79,8 @@ export interface ToolContext {
 export class DialogTracker {
   private readonly open = new Map<number, DialogInfo>();
 
-  constructor(bridge: SocketBridge) {
-    bridge.onEvent((event, data) => {
+  constructor(router: BrowserRouter) {
+    router.onEvent((_browser, event, data) => {
       if (event === Events.DialogOpened) {
         const info = data as DialogInfo;
         if (typeof info?.tabId === "number") this.open.set(info.tabId, info);
@@ -109,50 +114,109 @@ export class DialogTracker {
   }
 }
 
-/** A server whose tools all report open dialogs. */
-function withDialogNotes(server: McpServer, dialogs: DialogTracker): McpServer {
+const browserArg = z
+  .enum(BROWSERS as unknown as [BrowserName, ...BrowserName[]])
+  .optional()
+  .describe(
+    "Which browser to use. Default: the only connected one; with both connected, the one the user used last " +
+      "(the result says which). Tab ids belong to one browser.",
+  );
+
+/** Tools that don't talk to a browser, or talk to all of them. */
+const NO_BROWSER_ARG = new Set(["status", "wait"]);
+
+/**
+ * A server whose tools all take an optional `browser`, route through the
+ * router for that browser, and report open dialogs and which browser was
+ * picked by default.
+ */
+function withRouting(server: McpServer, router: BrowserRouter, dialogs: DialogTracker): McpServer {
   const register = server.registerTool.bind(server) as (...args: unknown[]) => unknown;
   return new Proxy(server, {
     get(target, prop, receiver) {
       if (prop !== "registerTool") return Reflect.get(target, prop, receiver);
-      return (name: string, config: unknown, callback: (...args: unknown[]) => Promise<CallToolResult>) =>
-        register(name, config, async (...args: unknown[]) => dialogs.annotate(await callback(...args)));
+      return (
+        name: string,
+        config: { inputSchema?: Record<string, unknown> },
+        callback: (...args: unknown[]) => Promise<CallToolResult>,
+      ) => {
+        if (NO_BROWSER_ARG.has(name)) {
+          return register(name, config, async (...args: unknown[]) => dialogs.annotate(await callback(...args)));
+        }
+        const withArg = { ...config, inputSchema: { ...(config.inputSchema ?? {}), browser: browserArg } };
+        return register(name, withArg, async (rawArgs: unknown, ...rest: unknown[]) => {
+          const { browser, ...args } = (rawArgs ?? {}) as { browser?: BrowserName };
+          const { value, notes } = await router.withCall(browser, () => callback(args, ...rest));
+          const result = notes.length > 0 ? { ...value, content: [...value.content, ...notes.map((note) => ({ type: "text" as const, text: note }))] } : value;
+          return dialogs.annotate(result);
+        });
+      };
     },
   });
 }
 
-export function registerTools(mcpServer: McpServer, { bridge, serverVersion }: ToolContext): void {
+export function registerTools(mcpServer: McpServer, context: ToolContext): void {
+  const { serverVersion } = context;
+  const bridge = context.bridge instanceof SocketBridge ? BrowserRouter.single(context.bridge) : context.bridge;
   const group = `"${HERMES_GROUP_TITLE}"`;
   const dialogs = new DialogTracker(bridge);
-  const server = withDialogNotes(mcpServer, dialogs);
+  const server = withRouting(mcpServer, bridge, dialogs);
 
   server.registerTool(
     "status",
     {
       description:
-        "Check whether the Chrome extension is connected. Returns connected, the extension version, the socket path " +
-        "and allowAllSites: true when the user turned on \"Allow all sites\", so actions never wait on a site " +
-        "approval prompt (blocked sites and password/card fields are still refused). Only the user can change it.",
+        "Check which browsers (Chrome, Firefox) have the Hermes extension connected. Returns connected, the " +
+        "default browser and its extension version, socket path, inputMode (trusted in Chrome; synthetic in " +
+        "Firefox, where clicks and typing are not supported yet) and allowAllSites: true when the user turned on " +
+        "\"Allow all sites\", so actions never wait on a site approval prompt (blocked sites and password/card " +
+        "fields are still refused; only the user can change it). `browsers` lists every browser.",
       inputSchema: {},
     },
     async () => {
-      try {
-        const pong = await bridge.request<PingResult>(Methods.Ping, undefined, { timeoutMs: STATUS_TIMEOUT_MS });
-        return ok({
-          connected: true,
-          extensionVersion: pong.version,
-          allowAllSites: pong.allowAllSites === true,
-          serverVersion,
-          socketPath: bridge.socketPath,
-        });
-      } catch (err) {
-        return ok({
-          connected: false,
-          error: err instanceof Error ? err.message : String(err),
-          serverVersion,
-          socketPath: bridge.socketPath,
-        });
+      const entries = await Promise.all(
+        bridge.browsers.map(async (browser) => {
+          try {
+            const pong = await bridge.requestTo<PingResult>(browser, Methods.Ping, undefined, { timeoutMs: STATUS_TIMEOUT_MS });
+            return {
+              browser,
+              connected: true as const,
+              extensionVersion: pong.version,
+              inputMode: pong.inputMode ?? (browser === "firefox" ? "synthetic" : "trusted"),
+              allowAllSites: pong.allowAllSites === true,
+              socketPath: bridge.socketPath(browser),
+            };
+          } catch (err) {
+            return {
+              browser,
+              connected: false as const,
+              error: err instanceof Error ? err.message : String(err),
+              socketPath: bridge.socketPath(browser),
+            };
+          }
+        }),
+      );
+      const up = entries.filter((e) => e.connected);
+      let primary = entries.find((e) => e.connected) ?? entries[0]!;
+      let note: string | undefined;
+      if (up.length > 1) {
+        const pick = await bridge.pickDefault().catch(() => undefined);
+        if (pick) {
+          primary = entries.find((e) => e.browser === pick.browser) ?? primary;
+          note = `Tools default to ${BROWSER_LABELS[pick.browser]}; pass browser: "chrome" or "firefox" to choose.`;
+        }
       }
+      const { browser: defaultBrowser, ...fields } = primary;
+      const summary = {
+        ...fields,
+        ...(up.length === 0 && entries.length > 1 ? { error: "No browser connected: open Chrome or Firefox with the Hermes extension enabled" } : {}),
+        connected: up.length > 0,
+        defaultBrowser: up.length > 0 ? defaultBrowser : undefined,
+        serverVersion,
+        browsers: entries,
+        ...(note ? { note } : {}),
+      };
+      return ok(summary);
     },
   );
 
@@ -219,7 +283,7 @@ export function registerTools(mcpServer: McpServer, { bridge, serverVersion }: T
   registerScriptTools(server, bridge, dialogs);
 }
 
-function registerScriptTools(server: McpServer, bridge: SocketBridge, dialogs: DialogTracker): void {
+function registerScriptTools(server: McpServer, bridge: BrowserRouter, dialogs: DialogTracker): void {
   server.registerTool(
     "js",
     {
@@ -287,7 +351,7 @@ function text(value: string): CallToolResult {
   return { content: [{ type: "text", text: value }] };
 }
 
-function registerPageTools(server: McpServer, bridge: SocketBridge): void {
+function registerPageTools(server: McpServer, bridge: BrowserRouter): void {
   server.registerTool(
     "read_page",
     {
@@ -399,7 +463,7 @@ function checked(problem: string | undefined, run: () => Promise<unknown>): Prom
   return call(run);
 }
 
-function registerInputTools(server: McpServer, bridge: SocketBridge): void {
+function registerInputTools(server: McpServer, bridge: BrowserRouter): void {
   const coordsNote =
     "Target either x/y, pixels of the latest screenshot of the tab (take one first; they are mapped to the page for " +
     "you), or ref, an element ref from read_page (scrolled into view, then its centre is used).";

@@ -13,7 +13,7 @@ import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
-import { TestBrowser, chromeAvailable, mcpServerEntry } from "./harness.js";
+import { TestBrowser, chromeAvailable, mcpServerEntry, socketRequest } from "./harness.js";
 
 const uid = process.getuid?.();
 
@@ -21,7 +21,7 @@ describe.skipIf(!chromeAvailable || uid === undefined)("socket path without XDG_
   // Short: unix socket paths are capped at 108 bytes.
   const base = mkdtempSync(join(tmpdir(), "hcc-ru-"));
   const runtime = join(base, String(uid));
-  const browser = new TestBrowser("socket-env", { socketPath: join(runtime, "hermes-chrome-control.sock") });
+  const browser = new TestBrowser("socket-env", { socketPath: join(runtime, "hermes-chrome-control-chrome.sock") });
   let client: Client | undefined;
   let serverStderr = "";
 
@@ -58,5 +58,13 @@ describe.skipIf(!chromeAvailable || uid === undefined)("socket path without XDG_
     });
     expect(r.stdout).toContain(`✓ socket: ${browser.socketPath}`);
     expect(r.stdout).toMatch(/✓ extension: connected/);
+  });
+
+  it("the Chrome host also answers on the 0.1.3 socket name", async () => {
+    // One client at a time: let the MCP server from the first test go.
+    await client?.close();
+    client = undefined;
+    const reply = await socketRequest(join(runtime, "hermes-chrome-control.sock"), { id: "old-1", method: "ping" });
+    expect(reply).toMatchObject({ id: "old-1", result: { pong: true, browser: "chrome" } });
   });
 });

@@ -338,6 +338,12 @@ export const Events = {
   DialogOpened: "dialog.opened",
   /** data: { tabId: number } */
   DialogClosed: "dialog.closed",
+  /**
+   * The user did something in the browser (focused a window, switched tabs).
+   * With two browsers connected, the MCP server defaults to the one that
+   * had user activity last. data: { at: number } (ms since the epoch)
+   */
+  UserActivity: "user.activity",
 } as const;
 
 // --- Site approval -----------------------------------------------------------------

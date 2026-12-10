@@ -8,8 +8,8 @@
 import { realpathSync } from "node:fs";
 import { homedir } from "node:os";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
-import { defaultSocketPath } from "@hermes-chrome-control/shared/socket-path";
-import { SocketBridge } from "./bridge.js";
+import { clientSockets } from "@hermes-chrome-control/shared/socket-path";
+import { BrowserRouter } from "./router.js";
 import { formatReport, runDoctor } from "./doctor.js";
 import { SERVER_VERSION, createMcpServer } from "./server.js";
 
@@ -23,6 +23,7 @@ Usage:
 
 async function doctor(): Promise<never> {
   const entry = process.argv[1] ? realpathSync(process.argv[1]) : "";
+  const sockets = clientSockets();
   const checks = await runDoctor({
     platform: process.platform,
     home: homedir(),
@@ -31,7 +32,8 @@ async function doctor(): Promise<never> {
     nodePath: process.execPath,
     // Through the install's `current` symlink when there is one, so the fix survives updates.
     mcpEntry: entry.replace(/\/[^/]+\/mcp-server\.js$/, "/current/mcp-server.js"),
-    socketPath: defaultSocketPath(),
+    socketPath: sockets.find((s) => s.browser === "chrome")?.path ?? sockets[0]?.path ?? "",
+    sockets,
   });
   process.stdout.write(formatReport(checks) + "\n");
   process.exit(checks.some((c) => c.status === "fail") ? 1 : 0);
@@ -43,8 +45,9 @@ async function serve(): Promise<void> {
   // A stray console.log would corrupt the MCP stream.
   console.log = console.info = console.debug = (...args: unknown[]) => console.error(...args);
 
-  const bridge = new SocketBridge({
-    socketPath: defaultSocketPath(),
+  // One socket per browser (Chrome, Firefox); tools pick one per call.
+  const bridge = new BrowserRouter({
+    sockets: clientSockets(),
     log: process.env.HERMES_CHROME_MCP_DEBUG ? log : undefined,
   });
   const server = createMcpServer(bridge);

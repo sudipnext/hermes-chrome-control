@@ -13,7 +13,7 @@ export const repoRoot = resolve(import.meta.dirname, "../..");
 export const chromePath =
   process.env.CHROME_PATH ?? "/home/sudipnext/.hermes/tools/chromium-1254/chrome-linux64/chrome";
 export const chromeAvailable = existsSync(chromePath);
-export const extensionDir = join(repoRoot, "extension/dist");
+export const extensionDir = join(repoRoot, "extension/dist/chrome");
 export const mcpServerEntry = join(repoRoot, "mcp-server/dist/main.js");
 
 export const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));

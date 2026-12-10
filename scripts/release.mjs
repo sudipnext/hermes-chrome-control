@@ -45,7 +45,8 @@ if (tag && tag !== `v${version}`) throw new Error(`tag ${tag} does not match pac
 if (!values["no-build"]) execFileSync("npm", ["run", "build"], { cwd: repoRoot, stdio: "inherit" });
 
 const dists = {
-  extension: join(repoRoot, "extension/dist"),
+  extension: join(repoRoot, "extension/dist/chrome"),
+  firefox: join(repoRoot, "extension/dist/firefox"),
   host: join(repoRoot, "native-host/dist/main.js"),
   mcp: join(repoRoot, "mcp-server/dist/main.js"),
 };
@@ -77,7 +78,9 @@ const stage = mkdtempSync(join(tmpdir(), "hcc-release-"));
 try {
   const pkg = join(stage, name);
   mkdirSync(pkg);
+  // Chrome's build keeps the folder name installs load from.
   copyExtension(dists.extension, join(pkg, "extension"));
+  copyExtension(dists.firefox, join(pkg, "extension-firefox"));
   copyBundle(dists.host, join(pkg, "native-host.js"));
   copyBundle(dists.mcp, join(pkg, "mcp-server.js"));
   for (const file of ["install.sh", "uninstall.sh"]) {

@@ -54,6 +54,44 @@ function render(result: RemoteObject): string {
   return result.description ?? String(result.value);
 }
 
+export interface EvaluateOptions {
+  code: string;
+  timeoutMs: number;
+  maxChars: number;
+  awaitPromise: boolean;
+}
+
+/** Validate js tool params (shared by Chrome and Firefox). */
+export function parseEvaluateParams(p: EvaluateParams): EvaluateOptions {
+  if (typeof p.code !== "string" || p.code.trim() === "") throw invalid("code must be a non-empty string");
+  if (p.code.length > MAX_CODE_LENGTH) throw invalid(`code is longer than ${MAX_CODE_LENGTH} characters`);
+  const timeoutMs = p.timeoutMs ?? DEFAULT_JS_TIMEOUT_MS;
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_JS_TIMEOUT_MS) {
+    throw invalid(`timeoutMs must be an integer from 1 to ${MAX_JS_TIMEOUT_MS}`);
+  }
+  const maxChars = p.maxChars ?? DEFAULT_READ_MAX_CHARS;
+  if (!Number.isInteger(maxChars) || maxChars < 100 || maxChars > MAX_READ_MAX_CHARS) {
+    throw invalid(`maxChars must be an integer from 100 to ${MAX_READ_MAX_CHARS}`);
+  }
+  return { code: p.code, timeoutMs, maxChars, awaitPromise: p.awaitPromise ?? true };
+}
+
+/** The js tool result for a rendered value. */
+export function evaluateResult(tabId: number, type: string, output: string, maxChars: number): EvaluateResult {
+  const truncated = output.length > maxChars;
+  return {
+    tabId,
+    type,
+    output: truncated ? `${output.slice(0, maxChars)}… (truncated at ${maxChars} of ${output.length} chars)` : output,
+    truncated,
+  };
+}
+
+/** A script_error for an exception's description. */
+export function scriptThrew(description: string): MethodError {
+  return new MethodError(ErrorCodes.ScriptError, `the script threw: ${description.slice(0, 2_000)}`);
+}
+
 export class PageScripts {
   constructor(
     private readonly tabs: TabResolver,
@@ -67,17 +105,7 @@ export class PageScripts {
 
   async evaluate(params: unknown): Promise<EvaluateResult> {
     const p = (params ?? {}) as EvaluateParams;
-    if (typeof p.code !== "string" || p.code.trim() === "") throw invalid("code must be a non-empty string");
-    if (p.code.length > MAX_CODE_LENGTH) throw invalid(`code is longer than ${MAX_CODE_LENGTH} characters`);
-    const timeoutMs = p.timeoutMs ?? DEFAULT_JS_TIMEOUT_MS;
-    if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > MAX_JS_TIMEOUT_MS) {
-      throw invalid(`timeoutMs must be an integer from 1 to ${MAX_JS_TIMEOUT_MS}`);
-    }
-    const maxChars = p.maxChars ?? DEFAULT_READ_MAX_CHARS;
-    if (!Number.isInteger(maxChars) || maxChars < 100 || maxChars > MAX_READ_MAX_CHARS) {
-      throw invalid(`maxChars must be an integer from 100 to ${MAX_READ_MAX_CHARS}`);
-    }
-    const awaitPromise = p.awaitPromise ?? true;
+    const { timeoutMs, maxChars, awaitPromise } = parseEvaluateParams(p);
     const tabId = await this.tabId(p);
 
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -89,7 +117,7 @@ export class PageScripts {
     });
     let response: EvaluateResponse;
     try {
-      response = await Promise.race([this.run(tabId, p.code, awaitPromise, timeoutMs), timedOut]);
+      response = await Promise.race([this.run(tabId, p.code!, awaitPromise, timeoutMs), timedOut]);
     } finally {
       clearTimeout(timer);
       void this.sessions.send(tabId, "Runtime.releaseObjectGroup", { objectGroup: OBJECT_GROUP }).catch(() => {});
@@ -97,16 +125,9 @@ export class PageScripts {
     if (response.exceptionDetails) {
       const ex = response.exceptionDetails;
       const description = ex.exception?.description ?? ex.exception?.value ?? ex.text ?? "the script threw";
-      throw new MethodError(ErrorCodes.ScriptError, `the script threw: ${String(description).slice(0, 2_000)}`);
+      throw scriptThrew(String(description));
     }
-    const output = render(response.result);
-    const truncated = output.length > maxChars;
-    return {
-      tabId,
-      type: response.result.type,
-      output: truncated ? `${output.slice(0, maxChars)}… (truncated at ${maxChars} of ${output.length} chars)` : output,
-      truncated,
-    };
+    return evaluateResult(tabId, response.result.type, render(response.result), maxChars);
   }
 
   /**

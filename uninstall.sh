@@ -59,8 +59,13 @@ if [[ $assume_yes -eq 0 ]] && (exec </dev/tty) 2>/dev/null; then
   case "$answer" in [nN]*) die "cancelled" ;; esac
 fi
 
-# Manifests: the ones install.sh recorded plus every default location.
-manifests="$(browser_dirs | sed "s|\$|/NativeMessagingHosts/$HOST_NAME.json|")"
+# Manifests: the ones install.sh recorded plus every default location
+# (Firefox's: keep in sync with firefox_hosts_dir in install.sh).
+case "$(os_name)" in
+  Darwin) firefox_manifest="$HOME/Library/Application Support/Mozilla/NativeMessagingHosts/$HOST_NAME.json" ;;
+  *) firefox_manifest="$HOME/.mozilla/native-messaging-hosts/$HOST_NAME.json" ;;
+esac
+manifests="$(browser_dirs | sed "s|\$|/NativeMessagingHosts/$HOST_NAME.json|")"$'\n'"$firefox_manifest"
 if [[ -f "$root/manifests.txt" ]]; then
   manifests="$manifests"$'\n'"$(cat "$root/manifests.txt")"
 fi
@@ -104,5 +109,6 @@ cat <<EOF
 
 hermes-chrome-control is uninstalled. Two things are left for you:
   - In Chrome: chrome://extensions -> Hermes Chrome Control -> Remove.
+    In Firefox: about:addons -> Hermes Firefox Control -> Remove (if you added it).
   - Optional: the host log in ${XDG_STATE_HOME:-$HOME/.local/state}/hermes-chrome-control/.
 EOF
