@@ -5,7 +5,8 @@
 // takes clicks. The host is aria-hidden so it stays out of read_page.
 //
 //   - agent pointer: animates to each pointer event (move, click ripple, drag trail)
-//   - control bar: "Hermes is controlling this tab", Pause/Resume, Stop
+//   - control bar: "Hermes is controlling this tab" (and "· All sites
+//     allowed" while that setting is on), Pause/Resume, Stop
 //   - glow: a soft border around the viewport while a request is running
 //   - site approval prompt: the bar asks to allow the agent on this origin
 //     (Allow once / Always allow / Deny); only real user clicks count.
@@ -214,7 +215,9 @@ function mount(): void {
       ? `Allow Hermes to ${approval.action} on ${approval.origin}?`
       : state.paused
         ? "Hermes is paused"
-        : "Hermes is controlling this tab";
+        : state.allowAllSites
+          ? "Hermes is controlling this tab · All sites allowed"
+          : "Hermes is controlling this tab";
     pause.textContent = state.paused ? "Resume" : "Pause";
   };
 

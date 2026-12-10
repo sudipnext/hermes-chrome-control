@@ -172,7 +172,7 @@ request ids so responses reach the client that asked.
   "Hermes". `tab_create` opens one there (creating the group if needed); your other tabs
   are invisible to it. Drag a tab out of the group to take it back.
 - **What you see.** A controlled tab shows the agent's pointer, a glow while a request
-  runs, and a control bar at the top with Pause and Stop. Chrome also shows its own
+  runs, and a control bar at the bottom with Pause and Stop. Chrome also shows its own
   "Hermes Chrome Control started debugging this browser" banner while attached.
 - **Approval prompts.** Reading a page needs no approval. The first action (click, type,
   scroll, `js`, ...) on a new site shows a prompt in the control bar and the toolbar
@@ -188,6 +188,28 @@ request ids so responses reach the client that asked.
   list in the popup). The agent can't type into password, one-time-code or card fields; it
   asks you to fill those.
 
+### Allow all sites
+
+If you'd rather not answer a prompt for every new site, turn on **Allow all sites —
+Hermes acts without asking** at the top of the toolbar popup. Turning it on asks you to
+confirm; it is off by default.
+
+- **What it skips:** the site approval prompt, on every site. Actions run right away
+  instead of waiting up to 60 s, a prompt already waiting goes ahead, and a *Deny* from
+  this session doesn't apply while it is on.
+- **What stays enforced:** the blocklist (blocked pages still can't be opened, read or
+  acted on), the password / card / one-time-code field guard, the "Hermes" tab group
+  limit, Stop and Pause, and the control bar and pointer.
+- **How you can tell:** the control bar reads "Hermes is controlling this tab · All
+  sites allowed", the toolbar badge shows a red `all` and the icon gets a green dot, and
+  the popup's Sites list notes that the setting overrides it. The agent sees
+  `allowAllSites: true` in `status`.
+- **Turning it off:** flip the switch again (no confirm step). Prompts come back at once;
+  your *Always allow* sites stay approved.
+
+Only you can change it: it is stored in the extension's own storage, which the agent has
+no method to write and the page-world `js` tool can't reach.
+
 ## Tool reference
 
 Hermes names the tools `mcp_chrome_control_<tool>` (`mcp_chrome_control_screenshot`,
@@ -200,7 +222,7 @@ tab.
 
 | Tool | Arguments | What it does |
 | --- | --- | --- |
-| `status` | | Whether the extension is connected; its version and the socket path |
+| `status` | | Whether the extension is connected; its version, the socket path, and `allowAllSites` (whether the user turned on *Allow all sites*, so no approval prompt will appear) |
 | `tabs_list` | | Tabs in the "Hermes" group: id, url, title, active |
 | `tab_create` | `url?`, `timeoutMs?` | Open a tab in the "Hermes" group (creating the group), optionally at a URL, and wait for it to load |
 | `tab_close` | `tabId` | Close a Hermes tab |
@@ -311,7 +333,9 @@ form page with a hidden button and iframes, and clicks, types and fills it by re
 `mcp-overlay.test.ts` checks the agent pointer (inside the overlay's closed shadow root),
 that the agent's screenshots carry no overlay pixels, the control bar and manifest icons, and Pause/Stop from the control bar
 and the popup; `mcp-safety.test.ts` covers site approval (clicking Allow in the in-page
-prompt), the blocklist, the sensitive-field guard, dialogs and `js`;
+prompt), the blocklist, the sensitive-field guard, dialogs and `js`; `mcp-allow-all.test.ts`
+switches *Allow all sites* on and off with clicks in the popup and checks what it skips
+and what it still refuses;
 `mcp-pending-nav.test.ts` checks that `get_text`, `screenshot`, `click` and `read_page`
 return while a navigation to a server that never answers is pending. Tests that aren't about
 approval pre-approve their local origin through extension storage. They check the page
@@ -333,8 +357,8 @@ never touch your real browser profile.
   agent's next call the same way so it learns about it; later calls work again.
   **Pause** holds new requests until Resume; a call held longer than 25 s fails with
   `paused_by_user` (telling the agent to wait for Resume), before the MCP server's 30 s
-  request timeout would. The toolbar badge shows on / off / `||` (connected, disconnected,
-  paused); the popup lists the Hermes tabs and has Stop all.
+  request timeout would. The toolbar badge shows on / off / `||` / `all` (connected,
+  disconnected, paused, connected with *Allow all sites*); the popup lists the Hermes tabs and has Stop all.
 - **Site approval.** Reading (`screenshot`, `read_page`, `find`, `get_text`,
   `tabs_list`) needs none. The first action (`click`, `type`, `key`, `scroll`, `drag`,
   `mouse_move`, `form_input`, `js`) on a new origin shows a prompt in the tab's control
@@ -344,7 +368,9 @@ never touch your real browser profile.
   clicks (`isTrusted`), and the popup lists approved sites with Revoke. An origin is
   scheme + host + port; every `file:` page is one origin, every `data:` page another;
   `about:blank` needs none. The agent can dismiss a dialog anywhere, but can accept one
-  only on an approved site.
+  only on an approved site. *Allow all sites* (a switch in the popup, with a confirm
+  step; `allowAllSites` in `chrome.storage.local`) counts every origin as approved
+  until the user turns it off; nothing on the agent side can change it.
 - **Blocklist.** Opening, reading or acting on a blocked page fails with
   `site_blocked`, also after a redirect. The default list covers `chrome://` and other
   browser pages, `chrome-extension://`, the Chrome Web Store, Google account security

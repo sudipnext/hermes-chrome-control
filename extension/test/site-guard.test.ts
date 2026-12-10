@@ -258,3 +258,93 @@ describe("SiteGuard", () => {
     await expect(failing.get(Methods.ReadPage)!({})).rejects.toMatchObject({ code: ErrorCodes.PageUnresponsive });
   });
 });
+
+describe("Allow all sites", () => {
+  const allowAll = (t: ReturnType<typeof setup>, on: boolean) => t.local.set({ [StorageKeys.AllowAllSites]: on });
+
+  it("is off unless the stored value is exactly true", async () => {
+    const t = setup();
+    expect(await t.guard.allowAllSites()).toBe(false);
+    await t.local.set({ [StorageKeys.AllowAllSites]: "true" });
+    expect(await t.guard.allowAllSites()).toBe(false);
+    await allowAll(t, true);
+    expect(await t.guard.allowAllSites()).toBe(true);
+  });
+
+  it("skips the approval prompt on any origin, and records nothing", async () => {
+    const t = setup();
+    await allowAll(t, true);
+    t.urls.set(2, "https://never-seen.example/x");
+    await t.run(Methods.Click, {});
+    await t.run(Methods.Evaluate, { tabId: 2, code: "1" });
+    expect(t.calls).toEqual(["click", "js"]);
+    expect(t.prompted).toEqual([]);
+    expect(t.guard.pending()).toEqual([]);
+    expect(t.local.data[StorageKeys.ApprovedSites]).toBeUndefined();
+    expect(t.session.data[StorageKeys.SessionDecisions]).toBeUndefined();
+    // Accepting a dialog counts the site as approved too.
+    await t.run(Methods.Dialog, { action: "accept" });
+    expect(t.calls).toEqual(["click", "js", "dialog"]);
+  });
+
+  it("still refuses blocked pages and blocked navigation", async () => {
+    const t = setup();
+    await allowAll(t, true);
+    t.urls.set(1, "https://www.paypal.com/checkout");
+    for (const method of [Methods.Screenshot, Methods.ReadPage, Methods.Click, Methods.Evaluate, Methods.Dialog]) {
+      await expect(t.run(method, { action: "accept" })).rejects.toMatchObject({ code: ErrorCodes.SiteBlocked });
+    }
+    await expect(t.run(Methods.Navigate, { url: "https://www.paypal.com/" })).rejects.toMatchObject({
+      code: ErrorCodes.SiteBlocked,
+    });
+    expect(t.calls).toEqual([]);
+  });
+
+  it("still refuses sensitive fields: the handler's refusal reaches the agent", async () => {
+    const t = setup();
+    await allowAll(t, true);
+    const typed: unknown[] = [];
+    t.raw.set(Methods.Type, async (params) => {
+      typed.push(params);
+      throw new MethodError(ErrorCodes.SensitiveField, "refusing to type into a password field");
+    });
+    const gated = gateHandlers(t.raw, t.guard, t.tabs);
+    await expect(gated.get(Methods.Type)!({ text: "hunter2" })).rejects.toMatchObject({
+      code: ErrorCodes.SensitiveField,
+    });
+    expect(typed).toHaveLength(1);
+  });
+
+  it("lets actions waiting on a prompt go ahead when switched on", async () => {
+    const t = setup();
+    const click = t.run(Methods.Click, {});
+    await tick();
+    expect(t.guard.pending()).toHaveLength(1);
+    await allowAll(t, true);
+    t.guard.approvePending();
+    await expect(click).resolves.toMatchObject({ ran: "click" });
+    expect(t.guard.pending()).toEqual([]);
+    expect(t.settled).toEqual([[1, true, 0]]);
+  });
+
+  it("asks again once switched off, and keeps Always approvals and session denials", async () => {
+    const t = setup();
+    await t.local.set({ [StorageKeys.ApprovedSites]: { "https://kept.example": "always" } });
+    await t.session.set({ [StorageKeys.SessionDecisions]: { "https://denied.example": "deny" } });
+    await allowAll(t, true);
+    t.urls.set(2, "https://denied.example/");
+    t.urls.set(3, "https://kept.example/");
+    await t.run(Methods.Click, { tabId: 2 });
+    expect(t.calls).toEqual(["click"]);
+
+    await allowAll(t, false);
+    await expect(t.run(Methods.Click, { tabId: 2 })).rejects.toMatchObject({ code: ErrorCodes.SiteDenied });
+    await t.run(Methods.Click, { tabId: 3 });
+    const asking = t.run(Methods.Click, {});
+    await tick();
+    expect(t.guard.pending()).toMatchObject([{ origin: "https://example.com" }]);
+    await t.guard.decide(t.guard.pending()[0]!.id, "once");
+    await asking;
+    expect(t.local.data[StorageKeys.ApprovedSites]).toEqual({ "https://kept.example": "always" });
+  });
+});

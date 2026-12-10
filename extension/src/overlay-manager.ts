@@ -21,6 +21,7 @@ export interface OverlayState {
   active: boolean;
   paused: boolean;
   approval: ApprovalRequest | null;
+  allowAllSites: boolean;
 }
 
 /** How long to wait for the overlay to confirm it is hidden before capturing anyway. */

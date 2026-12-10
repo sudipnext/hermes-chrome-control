@@ -6,6 +6,7 @@ import {
   HERMES_GROUP_TITLE,
   MethodError,
   NATIVE_HOST_NAME,
+  StorageKeys,
   type ApprovalDecisionMessage,
   type ControlMessage,
   type ControlStatus,
@@ -31,6 +32,8 @@ const AFTER_ACTION_PROBE_MS = 1_500;
 
 const tabs = new TabController(chrome);
 
+/** Mirror of the user's "Allow all sites" setting, for the badge and the control bar. */
+let allowAllSites = false;
 let lastActivity = 0;
 let lingerTimer: ReturnType<typeof setTimeout> | undefined;
 const isActive = () => control.state.pending > 0 || Date.now() - lastActivity < ACTIVE_LINGER_MS;
@@ -42,7 +45,7 @@ const overlay = new OverlayManager(
     },
     send: (tabId, message) => chrome.tabs.sendMessage(tabId, message),
   },
-  (tabId) => ({ active: isActive(), paused: control.state.paused, approval: guard.pendingFor(tabId) }),
+  (tabId) => ({ active: isActive(), paused: control.state.paused, approval: guard.pendingFor(tabId), allowAllSites }),
   log,
 );
 
@@ -158,6 +161,7 @@ chrome.tabGroups.onUpdated.addListener((group) => {
 const handlers = gateHandlers(
   createHandlers({
     version: chrome.runtime.getManifest().version,
+    allowAllSites: () => guard.allowAllSites(),
     tabs,
     input,
     reader,
@@ -188,8 +192,10 @@ function updateBadge(): void {
       ? ["?", "#1a73e8", "Hermes: waiting for you to allow a site"]
       : control.state.paused
       ? ["||", "#f9ab00", "Hermes: paused"]
-      : ["on", "#188038", "Hermes: connected"];
-  const icon = connected ? "icon" : "off";
+      : allowAllSites
+        ? ["all", "#c5221f", "Hermes: connected · all sites allowed"]
+        : ["on", "#188038", "Hermes: connected"];
+  const icon = !connected ? "off" : allowAllSites ? "all" : "icon";
   void chrome.action.setIcon({ path: { 16: `icons/${icon}-16.png`, 32: `icons/${icon}-32.png` } }).catch(() => {});
   void chrome.action.setBadgeText({ text }).catch(() => {});
   void chrome.action.setBadgeBackgroundColor({ color }).catch(() => {});
@@ -255,6 +261,22 @@ chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) =>
   })();
   return true;
 });
+
+// "Allow all sites" is switched in the popup only; the agent can't write it.
+function applyAllowAllSites(on: boolean): void {
+  if (on === allowAllSites) return;
+  allowAllSites = on;
+  log(`allow all sites: ${on ? "on" : "off"}`);
+  // Actions waiting on a prompt go ahead.
+  if (on) guard.approvePending();
+  updateBadge();
+  overlay.broadcast();
+}
+chrome.storage.onChanged.addListener((changes, area) => {
+  const change = changes[StorageKeys.AllowAllSites];
+  if (area === "local" && change) applyAllowAllSites(change.newValue === true);
+});
+void guard.allowAllSites().then(applyAllowAllSites, () => {});
 
 updateBadge();
 

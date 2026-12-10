@@ -381,6 +381,13 @@ export const StorageKeys = {
   SessionDecisions: "sessionSiteDecisions",
   /** local: string[] of blocklist rules; absent means DEFAULT_BLOCKLIST */
   Blocklist: "blocklist",
+  /**
+   * local: boolean, absent means false. "Allow all sites": skip site approval
+   * on every origin (the blocklist and the sensitive-field guard still
+   * apply). Only the toolbar popup writes it; the agent can only read it
+   * through ping/status.
+   */
+  AllowAllSites: "allowAllSites",
 } as const;
 
 export const MAX_WAIT_MS = 10_000;
@@ -418,6 +425,8 @@ export interface OverlayStateMessage {
   paused: boolean;
   /** A site approval prompt to show in this tab's control bar. */
   approval: ApprovalRequest | null;
+  /** "Allow all sites" is on: the bar says so. */
+  allowAllSites: boolean;
 }
 
 /** Overlay or popup -> service worker. */

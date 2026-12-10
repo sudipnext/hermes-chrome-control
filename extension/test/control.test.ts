@@ -100,7 +100,7 @@ describe("OverlayManager", () => {
         return {};
       }),
     };
-    const overlay = new OverlayManager(api, () => ({ active: true, paused: false, approval: null }));
+    const overlay = new OverlayManager(api, () => ({ active: true, paused: false, approval: null, allowAllSites: false }));
     return { api, sent, overlay };
   }
 
@@ -110,7 +110,7 @@ describe("OverlayManager", () => {
     overlay.add(5);
     expect(await overlay.ensure(5)).toBe(true);
     expect(api.inject).toHaveBeenCalledOnce();
-    expect(sent[0]).toEqual([5, { type: "hermes:overlay-state", controlled: true, active: true, paused: false, approval: null }]);
+    expect(sent[0]).toEqual([5, { type: "hermes:overlay-state", controlled: true, active: true, paused: false, approval: null, allowAllSites: false }]);
     overlay.navigated(5);
     await overlay.ensure(5);
     expect(api.inject).toHaveBeenCalledTimes(2);
@@ -137,7 +137,7 @@ describe("OverlayManager", () => {
     await tick();
     expect(sent.map(([, m]) => (m as { type: string }).type)).toEqual(["hermes:overlay-state", "hermes:pointer"]);
     overlay.remove(5);
-    expect(sent.at(-1)).toEqual([5, { type: "hermes:overlay-state", controlled: false, active: true, paused: false, approval: null }]);
+    expect(sent.at(-1)).toEqual([5, { type: "hermes:overlay-state", controlled: false, active: true, paused: false, approval: null, allowAllSites: false }]);
     expect(overlay.isControlled(5)).toBe(false);
   });
 });
