@@ -439,12 +439,22 @@ The unsigned build (`extension-firefox/` in the install directory, or
 - **Both browsers at once:** every tool takes an optional `browser` (`"chrome"` or
   `"firefox"`). Without it, tools use the only connected browser; with both connected,
   the one you used last, and the result says which. `status` lists every browser.
-- **Snap Firefox (Ubuntu):** the snap runs native messaging hosts through the
+- **Snap Firefox (Ubuntu):** the snap can't start programs itself, so it asks the
   xdg-desktop-portal WebExtensions portal, which reads the same
-  `~/.mozilla/native-messaging-hosts/` manifest, so it needs xdg-desktop-portal with the
-  WebExtensions portal. Check with
-  `busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop | grep WebExtensions`.
-  The snap path has not been tested end to end yet.
+  `~/.mozilla/native-messaging-hosts/` manifest and starts the host outside the
+  sandbox. The first time, GNOME asks whether Firefox may start the Hermes host;
+  click **Allow** (it's remembered). The question only appears while Firefox is the
+  focused window. If Firefox started in the background, `doctor` shows Firefox as not
+  connected: click into Firefox and the add-on retries within 30 seconds. Checked with
+  snap Firefox 161 on Ubuntu (GNOME, xdg-desktop-portal 1.21), trusted input included.
+  If it never connects:
+  - check that the portal is there:
+    `busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop | grep WebExtensions`
+  - if you clicked **Deny**, forget that answer and reload the add-on:
+    `busctl --user call org.freedesktop.impl.portal.PermissionStore /org/freedesktop/impl/portal/PermissionStore org.freedesktop.impl.portal.PermissionStore Delete ss webextensions com.sudipnext.hermes_chrome_control`
+  - `journalctl --user -b | grep -i -E "native messaging|AccessDialog"` shows the
+    portal's errors ("Could not find native messaging host" means the manifest is
+    missing: run the installer again).
 
 ### Trusted input in Firefox
 
