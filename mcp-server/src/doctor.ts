@@ -3,7 +3,7 @@
 // prints what to do about the broken ones.
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { BROWSER_LABELS, EXTENSION_ID, GECKO_ID, NATIVE_HOST_NAME } from "@hermes-chrome-control/shared";
+import { BROWSER_LABELS, EXTENSION_ID, type BrowserName, GECKO_ID, NATIVE_HOST_NAME } from "@hermes-chrome-control/shared";
 import type { ClientSocket } from "@hermes-chrome-control/shared/socket-path";
 import { BridgeError, SocketBridge, type Connector } from "./bridge.js";
 
@@ -62,7 +62,18 @@ export interface DoctorOptions {
   /** Opens the socket; tests pass a fake. */
   connect?: Connector;
   pingTimeoutMs?: number;
+  /** The installed version (this doctor's own); a connected extension should match it. */
+  installedVersion?: string;
 }
+
+/** How to load the installed files into a browser that still runs an older extension. */
+const RELOAD_HINT: Record<BrowserName, string> = {
+  chrome: "open chrome://extensions and click Reload on the Hermes card (or restart Chrome)",
+  firefox:
+    "Firefox updates the signed add-on by itself: about:addons -> gear menu -> Check for Updates, " +
+    "or install it again from https://github.com/sudipnext/hermes-chrome-control/releases/latest " +
+    "(a temporary add-on: click Reload in about:debugging)",
+};
 
 const REINSTALL = "re-run the installer: curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/install.sh | bash";
 
@@ -176,15 +187,15 @@ export async function checkConnections(opts: DoctorOptions): Promise<Check[]> {
   const sockets = opts.sockets ?? [{ browser: "chrome" as const, path: opts.socketPath }];
   const results = await Promise.all(
     sockets.map(async (socket) => {
-      let checks = await checkConnection({ ...opts, socketPath: socket.path });
+      let checks = await checkConnection({ ...opts, socketPath: socket.path }, socket.browser);
       if (socket.fallback && checks[1]?.status === "fail" && /not running/.test(checks[1].detail)) {
-        const old = await checkConnection({ ...opts, socketPath: socket.fallback });
+        const old = await checkConnection({ ...opts, socketPath: socket.fallback }, socket.browser);
         if (old[1]?.status === "ok") checks = old;
       }
       return { browser: socket.browser, checks };
     }),
   );
-  const anyUp = results.some((r) => r.checks[1]?.status === "ok");
+  const anyUp = results.some((r) => r.checks[1]?.status === "ok" || /^connected/.test(r.checks[1]?.detail ?? ""));
   return results.flatMap(({ browser, checks }) => {
     if (browser !== "chrome") {
       const label = BROWSER_LABELS[browser];
@@ -204,7 +215,7 @@ export async function checkConnections(opts: DoctorOptions): Promise<Check[]> {
 }
 
 /** The host listens only while the extension holds its native port, so a reachable socket means a connected extension. */
-export async function checkConnection(opts: DoctorOptions): Promise<Check[]> {
+export async function checkConnection(opts: DoctorOptions, browser: BrowserName = "chrome"): Promise<Check[]> {
   const notRunning: Check[] = [
     {
       name: "socket",
@@ -219,9 +230,20 @@ export async function checkConnection(opts: DoctorOptions): Promise<Check[]> {
   const bridge = new SocketBridge({ socketPath: opts.socketPath, connect: opts.connect });
   try {
     const result = await bridge.request<{ version?: string }>("ping", undefined, { timeoutMs: opts.pingTimeoutMs ?? 5_000 });
+    const running = result?.version;
+    // The browser keeps running the extension it loaded until it's reloaded,
+    // so after an update the files on disk are newer than what's connected.
+    const stale = Boolean(running && opts.installedVersion && running !== opts.installedVersion);
     return [
       { name: "socket", status: "ok", detail: opts.socketPath },
-      { name: "extension", status: "ok", detail: `connected, version ${result?.version ?? "unknown"}` },
+      stale
+        ? {
+            name: "extension",
+            status: "warn",
+            detail: `connected, version ${running}, but ${opts.installedVersion} is installed`,
+            fix: RELOAD_HINT[browser],
+          }
+        : { name: "extension", status: "ok", detail: `connected, version ${running ?? "unknown"}` },
     ];
   } catch (err) {
     const code = err instanceof BridgeError ? err.code : "";
@@ -298,7 +320,7 @@ export async function runDoctor(opts: DoctorOptions): Promise<Check[]> {
   return checks;
 }
 
-const MARK: Record<CheckStatus, string> = { ok: "✓", warn: "!", fail: "✗" };
+const MARK: Record<CheckStatus, string> = { ok: "✓", warn: "⚠", fail: "✗" };
 
 export function formatReport(checks: Check[]): string {
   const out = checks.map((c) => {

@@ -9,7 +9,8 @@
 # `current` symlink and the unpacked extension in .../extension), registers the
 # native messaging host with every Chrome, Chromium, Brave and Edge it finds,
 # registers the MCP server with Hermes, and prints the steps to load the
-# extension. Running it again updates or repairs the install.
+# extension. Running it again updates or repairs the install, and says how to
+# reload the extension.
 #
 # Options:
 #   --version vX.Y.Z  install that release (default: the latest)
@@ -391,6 +392,11 @@ main() {
   if [[ -n "$tag" && "v$version" != "$tag" ]]; then
     die "asked for $tag but the release contains $version"
   fi
+  # What was installed before: browsers keep running it until it's reloaded.
+  local previous=""
+  if [[ -f "$root/current/VERSION" ]]; then
+    previous="$(tr -d '[:space:]' <"$root/current/VERSION")"
+  fi
 
   # 2. Unpack into <root>/<version>, point `current` at it, drop older versions.
   rm -rf "${root:?}/$version"
@@ -489,8 +495,18 @@ EOF
   # 5. Hermes.
   register_hermes
 
-  # 6. What the user does in Chrome.
-  cat <<EOF
+  # 6. What the user does in the browsers.
+  if [[ -n "$previous" ]]; then
+    say ""
+    if [[ "$previous" == "$version" ]]; then
+      say "hermes-chrome-control $version was already installed; its files and registrations are repaired."
+    else
+      say "Updated $previous -> $version."
+    fi
+    say "Open chrome://extensions and click Reload on the Hermes card (or restart Chrome)."
+    say "(Not in Chrome yet? \"Load unpacked\" this folder: $root/extension)"
+  else
+    cat <<EOF
 
 hermes-chrome-control $version is installed. One more step, in Chrome:
 
@@ -504,9 +520,8 @@ hermes-chrome-control $version is installed. One more step, in Chrome:
 
 The extension card must show ID $EXTENSION_ID.
 Then ask Hermes: "open presenton.ai in Chrome and take a screenshot".
-
-Check the setup: hermes-chrome-control doctor
 EOF
+  fi
   if [[ $ff_found -eq 1 && -d "$root/extension-firefox" ]]; then
     cat <<EOF
 
@@ -516,6 +531,8 @@ Temporary Add-on" and pick $root/extension-firefox/manifest.json
 (it stays until Firefox restarts).
 EOF
   fi
+  say ""
+  say "Check the setup: hermes-chrome-control doctor"
   case ":$PATH:" in
     *":$user_bin:"*) ;;
     *) say "  ($user_bin is not on your PATH; run $user_bin/hermes-chrome-control doctor)" ;;

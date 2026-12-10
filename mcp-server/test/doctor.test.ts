@@ -9,6 +9,7 @@ import { BridgeError, NOT_CONNECTED_MESSAGE } from "../src/bridge.js";
 import {
   browserDirs,
   checkConnection,
+  checkConnections,
   checkHermes,
   checkHostManifests,
   formatReport,
@@ -150,6 +151,41 @@ describe("checkConnection", () => {
       { name: "socket", status: "ok" },
       { name: "extension", status: "ok", detail: "connected, version 9.9.9" },
     ]);
+  });
+
+  it("warns, with the Reload hint, when the connected extension is older than the install", async () => {
+    const connect = fakeHost((req) => ({ id: req.id, result: { pong: true, version: "0.1.0" } }));
+    const checks = await checkConnection(options({ connect, installedVersion: "0.1.3" }));
+    expect(checks[1]).toEqual({
+      name: "extension",
+      status: "warn",
+      detail: "connected, version 0.1.0, but 0.1.3 is installed",
+      fix: "open chrome://extensions and click Reload on the Hermes card (or restart Chrome)",
+    });
+    expect(formatReport(checks)).toContain("⚠ extension: connected, version 0.1.0, but 0.1.3 is installed");
+    expect((await checkConnection(options({ connect, installedVersion: "0.1.0" })))[1]).toMatchObject({ status: "ok" });
+  });
+
+  it("gives Firefox its own update hint, and still counts a stale extension as connected", async () => {
+    const connect = async (path: string) =>
+      fakeHost((req) => ({ id: req.id, result: { pong: true, version: path.includes("firefox") ? "0.1.9" : "0.2.0" } }))();
+    const checks = await checkConnections(
+      options({
+        connect,
+        installedVersion: "0.2.0",
+        sockets: [
+          { browser: "chrome", path: "/run/chrome.sock" },
+          { browser: "firefox", path: "/run/firefox.sock" },
+        ],
+      }),
+    );
+    expect(checks.map((c) => `${c.name}: ${c.status}`)).toEqual([
+      "socket: ok",
+      "extension: ok",
+      "socket (Firefox): ok",
+      "extension (Firefox): warn",
+    ]);
+    expect(checks[3]!.fix).toMatch(/about:addons .*Check for Updates/);
   });
 
   it("treats busy (a Hermes session holds the socket) as connected", async () => {
