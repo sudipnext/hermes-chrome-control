@@ -285,3 +285,7 @@ never touch your real browser profile.
 ## Status
 
 Work in progress — see the open pull requests.
+
+## License
+
+[MIT](LICENSE)
