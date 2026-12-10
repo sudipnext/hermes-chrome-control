@@ -4,8 +4,10 @@
 // build` first (`npm test` does that). CHROME_PATH overrides the browser.
 import { spawn, spawnSync, type ChildProcess, type SpawnSyncReturns } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { createConnection } from "node:net";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
+import { LineDecoder, encodeLine } from "@hermes-chrome-control/shared";
 
 export const repoRoot = resolve(import.meta.dirname, "../..");
 export const chromePath =
@@ -26,6 +28,44 @@ export async function waitFor(check: () => boolean, timeoutMs: number, what: str
 
 export function runInstall(args: string[]): SpawnSyncReturns<string> {
   return spawnSync(join(repoRoot, "scripts/install.sh"), args, { encoding: "utf8" });
+}
+
+function requestOnce(socketPath: string, message: unknown): Promise<unknown> {
+  return new Promise((resolvePromise, reject) => {
+    const socket = createConnection(socketPath, () => socket.write(encodeLine(message)));
+    const decoder = new LineDecoder();
+    const timer = setTimeout(() => {
+      socket.destroy();
+      reject(new Error("no response within 10s"));
+    }, 10_000);
+    socket.on("data", (chunk: Buffer) => {
+      const [first] = decoder.push(chunk);
+      if (first === undefined) return;
+      clearTimeout(timer);
+      socket.destroy();
+      resolvePromise(first);
+    });
+    socket.on("error", (err) => {
+      clearTimeout(timer);
+      reject(err);
+    });
+  });
+}
+
+const isBusy = (reply: unknown) => (reply as { event?: string; data?: { code?: string } })?.data?.code === "busy";
+
+/**
+ * One request over a fresh socket connection; returns the first line back.
+ * The host serves one client at a time and only notices the previous
+ * connection closed once it reads the EOF, so under load a quick reconnect
+ * can be turned away with a `busy` event: retry those.
+ */
+export async function socketRequest(socketPath: string, message: unknown): Promise<unknown> {
+  for (let attempt = 1; ; attempt++) {
+    const reply = await requestOnce(socketPath, message);
+    if (!isBusy(reply) || attempt >= 20) return reply;
+    await sleep(50);
+  }
 }
 
 export class TestBrowser {
@@ -87,6 +127,20 @@ export class TestBrowser {
     } catch (err) {
       const log = existsSync(this.logPath) ? readFileSync(this.logPath, "utf8") : "(no host log)";
       throw new Error(`${(err as Error).message}\nhost log:\n${log}`);
+    }
+  }
+
+  /** The socket exists and the extension answers ping through it. */
+  async waitForReady(timeoutMs = 20_000): Promise<void> {
+    const deadline = Date.now() + timeoutMs;
+    await this.waitForSocket(timeoutMs);
+    for (let i = 0; ; i++) {
+      const reply = (await socketRequest(this.socketPath, { id: `ready-${i}`, method: "ping" }).catch((e) => e)) as {
+        result?: { pong?: boolean };
+      };
+      if (reply?.result?.pong) return;
+      if (Date.now() > deadline) throw new Error(`the extension never answered ping: ${String(reply)}`);
+      await sleep(100);
     }
   }
 
