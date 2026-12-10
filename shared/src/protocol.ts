@@ -7,6 +7,12 @@
 /** Name Chrome uses to find the native host manifest. */
 export const NATIVE_HOST_NAME = "com.sudipnext.hermes_chrome_control";
 
+/**
+ * The extension's ID, fixed by the `key` in extension/manifest.json. Host
+ * manifests allow only this ID. install.sh carries the same value.
+ */
+export const EXTENSION_ID = "dempbkmlkdjninmhjbdmbjpclfegjkaf";
+
 /** Socket file name under $XDG_RUNTIME_DIR. */
 export const SOCKET_FILE_NAME = "hermes-chrome-control.sock";
 

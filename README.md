@@ -8,6 +8,137 @@ Built from public Chrome extension APIs. The design takes ideas from how Claude 
 Chrome and the Codex browser extension behave from the outside; it contains no code
 from either.
 
+## Install (2 minutes)
+
+Needs Linux or macOS, Google Chrome (or Chromium, Brave, Microsoft Edge), and Node.js
+20 or newer: `node` on your PATH, or the one Hermes bundles in `~/.hermes/tools/`.
+Windows isn't supported yet.
+
+**1. Run the installer.**
+
+```sh
+curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/install.sh | bash
+```
+
+It downloads the latest release, checks it against the release's `SHA256SUMS`, and:
+
+- unpacks it into `~/.local/share/hermes-chrome-control/<version>` (with a `current`
+  symlink), and the extension into `~/.local/share/hermes-chrome-control/extension`;
+- registers the native messaging host with every Chrome, Chromium, Brave and Edge it
+  finds, through a small launcher that pins the `node` it found;
+- registers the MCP server with Hermes (`hermes mcp add chrome-control ...`), or prints
+  the `config.yaml` snippet if `hermes` isn't on your PATH;
+- links `~/.local/bin/hermes-chrome-control` (for `doctor`), prints the Chrome steps
+  below, and opens `chrome://extensions`.
+
+Running it again is safe. Options go after `bash -s --`, e.g.
+`curl -fsSL .../install.sh | bash -s -- --version v0.1.0 --yes`:
+
+| Option | |
+| --- | --- |
+| `--version vX.Y.Z` | install that release instead of the latest |
+| `--no-hermes` | don't touch Hermes; print the config snippet instead |
+| `--no-open` | don't open `chrome://extensions` |
+| `--yes` | don't ask before installing |
+| `--tarball FILE` | install a release tarball you already have (`npm run release` builds one) |
+
+`NODE=/path/to/node` picks the node to pin. Running `install.sh` from an unpacked release
+tarball installs those files instead of downloading.
+
+**2. Load the extension in Chrome (3 clicks).**
+
+1. Open `chrome://extensions`.
+2. Turn on **Developer mode** (switch at the top right).
+3. Click **Load unpacked** and choose `~/.local/share/hermes-chrome-control/extension`
+   (the installer prints the full path; in the folder picker press Ctrl+L, or
+   Cmd+Shift+G on macOS, and paste it).
+
+The card "Hermes Chrome Control" must show the ID `dempbkmlkdjninmhjbdmbjpclfegjkaf`.
+
+Why Developer mode: the extension isn't on the Chrome Web Store yet, and Chrome only
+installs extensions from outside the store as an unpacked folder in Developer mode.
+Developer mode lets you load extensions from a folder on your disk; it changes nothing
+else in Chrome. Chrome may remind you about developer-mode extensions at startup;
+that's expected.
+
+While Hermes is working in a tab, Chrome shows a **"Hermes Chrome Control started
+debugging this browser"** banner. That's Chrome telling you an extension is using the
+debugger API, which is how this one clicks and takes screenshots. Clicking **Cancel**
+on it detaches Hermes from the tab (see Troubleshooting).
+
+## Try it
+
+Start a new Hermes session (or run `/reload mcp` in an open one) and ask:
+
+> Open presenton.ai in Chrome and take a screenshot.
+
+Hermes opens a tab in a "Hermes" tab group, loads the page, and gets back the
+screenshot. The first time it clicks or types on a site, a prompt in the page asks you
+to allow it (see [Using it](#using-it)).
+
+## Update
+
+Run the install command again, then click the reload icon on the Hermes Chrome Control
+card in `chrome://extensions` (or restart Chrome). The extension folder stays the same,
+so there's nothing to load again. `--version vX.Y.Z` installs a specific release,
+including an older one.
+
+## Uninstall
+
+```sh
+curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/uninstall.sh | bash
+```
+
+(or `~/.local/share/hermes-chrome-control/current/uninstall.sh`). It removes the host
+manifests from every browser, the install directory, the `hermes-chrome-control` link,
+and the Hermes MCP entry (`hermes mcp remove chrome-control`; `--no-hermes` skips that).
+Then remove the extension in `chrome://extensions` → Hermes Chrome Control → **Remove**.
+The host log in `~/.local/state/hermes-chrome-control/` is left for you to delete.
+
+## Troubleshooting
+
+Start with the doctor:
+
+```sh
+hermes-chrome-control doctor
+```
+
+It checks node, the host manifest for each browser, whether the native host's socket
+answers, whether the extension is connected, and the Hermes MCP entry, and prints a fix
+for each failure:
+
+```
+✓ node: v22.12.0 (/usr/bin/node)
+✓ host manifest (Google Chrome): ~/.config/google-chrome/NativeMessagingHosts/com.sudipnext.hermes_chrome_control.json
+✗ socket: nothing listening on /run/user/1000/hermes-chrome-control.sock
+    fix: open Chrome and check chrome://extensions: Hermes Chrome Control must be loaded and enabled ...
+```
+
+- **"Chrome extension not connected"** from every tool, or the toolbar badge shows
+  **off**. Open the extension's service worker console (`chrome://extensions` → Hermes
+  Chrome Control → *service worker*) and look for `native host disconnected`:
+  - *Specified native messaging host not found*: the host manifest isn't where this
+    browser looks. Re-run the installer (start the browser once first, so its profile
+    directory exists). Snap and Flatpak browsers use their own config directories and
+    aren't covered.
+  - *Native host has exited*: the launcher failed; check
+    `~/.local/state/hermes-chrome-control/native-host.log`, and re-run the installer if
+    you removed or upgraded the node it pinned.
+  - Then reload the extension or restart Chrome.
+- **ID mismatch** (*Access to the specified native messaging host is forbidden*, or the
+  extension card shows an ID other than `dempbkmlkdjninmhjbdmbjpclfegjkaf`). The host
+  manifest only allows that ID. Load unpacked from
+  `~/.local/share/hermes-chrome-control/extension` (whose `manifest.json` carries the
+  `key`) and remove any other copy of the extension.
+- **Clicked Cancel on Chrome's debugging banner.** That detaches Hermes; the agent's next
+  call on that tab fails with `debugger_canceled` and asks you before retrying. The call
+  after that reattaches (the banner shows again).
+- **`hermes mcp test chrome-control` fails to connect.** Re-run the installer; the
+  doctor's *hermes mcp* line shows the exact `hermes mcp add` command.
+- **A tool returns `page_unresponsive`.** The page's renderer doesn't answer: either a
+  navigation never committed (the extension already tried stopping it), or a script is
+  stuck. Reload the tab or navigate elsewhere.
+
 ## Architecture
 
 ```
@@ -19,7 +150,8 @@ Hermes ⇄ stdio MCP ⇄ mcp-server ⇄ unix socket (0600) ⇄ native-host ⇄ n
 | Extension (Manifest V3) | `extension/` | Attaches `chrome.debugger` to tabs in the "Hermes" tab group, dispatches input and screenshots over CDP, draws the pointer and the control bar |
 | Native messaging host | `native-host/` | Started by Chrome; relays messages between the extension and a unix socket under `$XDG_RUNTIME_DIR` |
 | MCP server | `mcp-server/` | Started by Hermes over stdio; exposes the browser tools and talks to the native host over the socket |
-| Installer | `scripts/install.sh` | Registers the native host manifest for Chrome/Chromium and prints the Hermes MCP config |
+| Installers | `install.sh`, `uninstall.sh` | Install a GitHub release: native host manifests, launchers, Hermes MCP entry; `hermes-chrome-control doctor` checks it |
+| Release | `scripts/release.mjs` | `npm run release`: the release tarball, the extension zip and `SHA256SUMS` in `dist-release/` |
 
 Why native messaging and not a localhost WebSocket: Chrome lets only the extension
 IDs listed in the host manifest talk to the host, so there is no open port and no
@@ -31,69 +163,6 @@ extension and the host they travel as native messaging frames (4-byte little-end
 length + UTF-8 JSON, at most 1 MB host → extension); on the socket, as
 newline-delimited JSON. The host serves one socket client at a time and maps
 request ids so responses reach the client that asked.
-
-## Install in Google Chrome
-
-Requires Node 20+, npm, and Google Chrome or Chromium on Linux.
-
-1. **Build and register the native host.**
-
-   ```sh
-   git clone https://github.com/sudipnext/hermes-chrome-control
-   cd hermes-chrome-control
-   npm install
-   scripts/install.sh
-   ```
-
-   `install.sh` runs `npm run build`, then writes `com.sudipnext.hermes_chrome_control.json`
-   and a small launcher (pinning the current `node`) into
-   `~/.config/google-chrome/NativeMessagingHosts/` and
-   `~/.config/chromium/NativeMessagingHosts/`. It is safe to re-run. It ends by printing
-   the Hermes config snippet (next section); it never edits your Hermes config.
-   Options: `--no-build`, `--user-data-dir DIR` (register for one browser profile
-   directory only; the tests use this), `--print-config`, `--uninstall`.
-
-2. **Load the extension.** Open `chrome://extensions`, turn on **Developer mode** (top
-   right), click **Load unpacked** and pick the `extension/dist` folder of this checkout.
-
-3. **Check the ID.** The card for "Hermes Chrome Control" must show the ID
-   `dempbkmlkdjninmhjbdmbjpclfegjkaf`. It is fixed by the `key` in
-   `extension/manifest.json`, and the host manifest only lets that ID in
-   (`scripts/gen-key.sh` documents how the key was made; the private `.pem` is never
-   committed). A different ID means Chrome loaded another copy; see Troubleshooting.
-
-Once loaded, the extension starts the host, which listens on
-`$XDG_RUNTIME_DIR/hermes-chrome-control.sock` (mode 0600) and logs to
-`~/.local/state/hermes-chrome-control/native-host.log` (overrides:
-`HERMES_CHROME_CONTROL_SOCKET`, `HERMES_CHROME_CONTROL_LOG`). The toolbar icon's badge
-shows **on** when the host is connected. Quick check from a shell:
-
-```sh
-echo '{"id":1,"method":"ping"}' | nc -U -q1 "$XDG_RUNTIME_DIR/hermes-chrome-control.sock"
-# {"id":1,"result":{"pong":true,"version":"0.1.0"}}
-```
-
-## Connect Hermes
-
-Add the MCP server to `~/.hermes/config.yaml` (or `$HERMES_HOME/config.yaml` for a
-profile). `scripts/install.sh --print-config` prints the snippet with your paths filled in:
-
-```yaml
-mcp_servers:
-  chrome:
-    command: "/usr/bin/node"          # the node install.sh found
-    args: ["/path/to/hermes-chrome-control/mcp-server/dist/main.js"]
-```
-
-Then restart Hermes (or run `/reload mcp` in a session) and check the connection:
-
-```sh
-hermes mcp test chrome     # ✓ Connected, ✓ Tools discovered: 20
-```
-
-The tools show up in Hermes as `mcp_chrome_<tool>` (`mcp_chrome_screenshot`, ...). The
-server connects to the socket on the first tool call and reconnects after Chrome
-restarts; the `status` tool reports whether the extension answers.
 
 ## Using it
 
@@ -118,6 +187,10 @@ restarts; the `status` tool reports whether the extension answers.
   asks you to fill those.
 
 ## Tool reference
+
+Hermes names the tools `mcp_chrome_control_<tool>` (`mcp_chrome_control_screenshot`,
+...). The MCP server connects to the socket on the first tool call and reconnects after
+Chrome restarts; the `status` tool reports whether the extension answers.
 
 Coordinates (`x`, `y`, ...) are pixels of the tab's latest screenshot; `ref` is an
 element ref like `e12` from `read_page` or `find`. `tabId` defaults to the active Hermes
@@ -149,42 +222,6 @@ tab.
 Errors come back as tool errors ending in a code in brackets, e.g. `[stale_ref]`,
 `[approval_denied]`, `[stopped_by_user]`, `[page_unresponsive]`.
 
-## Uninstall
-
-1. `chrome://extensions` → Hermes Chrome Control → **Remove**.
-2. `scripts/install.sh --uninstall` removes the host manifests and launchers it wrote
-   (add `--user-data-dir DIR` if you installed that way).
-3. Delete the `chrome:` entry under `mcp_servers` in your Hermes config and restart Hermes.
-4. Optional: remove the log, `~/.local/state/hermes-chrome-control/`.
-
-## Troubleshooting
-
-- **"Chrome extension not connected"** from every tool, or the badge shows **off**.
-  Open the extension's service worker console (`chrome://extensions` → Hermes Chrome
-  Control → *service worker*) and look for `native host disconnected`:
-  - *Specified native messaging host not found*: the host manifest isn't where this
-    Chrome looks. Re-run `scripts/install.sh` (it covers the default Chrome and Chromium
-    profiles; for a custom `--user-data-dir` profile pass the same flag). Snap and
-    Flatpak browsers use their own config directories and aren't covered.
-  - *Native host has exited*: the launcher failed; check
-    `~/.local/state/hermes-chrome-control/native-host.log`, and re-run `install.sh` if
-    you moved the checkout or changed node versions (the launcher pins both paths).
-  - Then reload the extension or restart Chrome.
-- **ID mismatch** (*Access to the specified native messaging host is forbidden*, or the
-  extension card shows an ID other than `dempbkmlkdjninmhjbdmbjpclfegjkaf`). The host
-  manifest only allows that ID. Load unpacked from this checkout's `extension/dist`
-  (whose `manifest.json` carries the `key`), not from a copy without it, and remove any
-  other copy of the extension.
-- **Clicked Cancel on Chrome's debugging banner.** That detaches Hermes; the agent's next
-  call on that tab fails with `debugger_canceled` and asks you before retrying. The call
-  after that reattaches (the banner shows again).
-- **`hermes mcp test chrome` fails to connect.** Check the `command` and `args` paths in
-  the config (re-run `scripts/install.sh --print-config`) and that `mcp-server/dist/main.js`
-  exists (`npm run build`).
-- **A tool returns `page_unresponsive`.** The page's renderer doesn't answer: either a
-  navigation never committed (the extension already tried stopping it), or a script is
-  stuck. Reload the tab or navigate elsewhere.
-
 ## How it works
 
 Tab tools refuse tabs outside the "Hermes" group (`tab_not_allowed`), and URLs other
@@ -214,7 +251,39 @@ npm run typecheck
 npm test            # build, unit tests, and the Chrome integration tests
 npm run test:unit   # unit tests only
 npm run e2e         # opt-in: the agent flow on https://presenton.ai (needs network)
+npm run release     # build, then package dist-release/ (tarball, extension zip, installers, SHA256SUMS)
 ```
+
+**Install from a checkout.** Either install your own release build the same way users
+do:
+
+```sh
+npm install && npm run release
+./install.sh --tarball dist-release/hermes-chrome-control-0.1.0.tar.gz
+```
+
+or point Chrome and Hermes straight at the checkout's `dist/` folders with
+`scripts/install.sh` (builds, writes the host manifest and a launcher into the Chrome and
+Chromium profiles, and prints a Hermes config snippet for `mcp-server/dist/main.js`; it
+never edits Hermes's config). Its options: `--no-build`, `--user-data-dir DIR` (register
+for one browser profile directory only; the tests use this), `--print-config`,
+`--uninstall`. Then Load unpacked `extension/dist`.
+
+**Releasing.** Bump the version in `package.json`, the four workspace `package.json`
+files and `extension/manifest.json` (`npm run release` refuses mismatched versions),
+merge, then push a tag `vX.Y.Z`. `.github/workflows/release.yml` runs the tests, builds
+the release and publishes a GitHub Release with the tarball,
+`hermes-chrome-control-extension-X.Y.Z.zip`, `install.sh`, `uninstall.sh` and
+`SHA256SUMS`; the install one-liner then picks it up from `releases/latest`. CI
+(`.github/workflows/ci.yml`) runs `npm test` with Chrome for Testing on every pull
+request and push to main.
+
+`test/integration/installer.test.ts` runs `install.sh` and `uninstall.sh` against a
+release built into a temp dir, with a throwaway `HOME`, a fake `hermes` that records its
+arguments, and a PATH holding only the tools the scripts need: the local tarball, a
+`file://` releases site (checksum, `curl | bash`, `--version`), the macOS paths
+(`HCC_TEST_OS=Darwin`), node discovery, idempotency, and uninstall. Its last case loads
+the installed extension in Chrome for Testing and expects `doctor` to pass.
 
 `npm run e2e` (`e2e/presenton.test.ts`, not part of `npm test`) drives the real MCP
 server through an MCP client against a live site: `tab_create`, `navigate`, approving
