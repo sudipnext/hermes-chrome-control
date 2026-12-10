@@ -16,7 +16,7 @@ Browser Control for Hermes Agent
 The add-on's URL: `https://addons.mozilla.org/firefox/addon/<slug>/`.
 
 ```text
-browser-control-for-hermes-agent
+browser-control-hermes-agent
 ```
 
 ## Summary

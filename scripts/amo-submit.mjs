@@ -63,6 +63,7 @@ export function loadListing(root = repoRoot) {
   const missing = need.filter((k) => !f[k]);
   if (missing.length > 0) throw new Error(`docs/amo/listing.md is missing: ${missing.join(", ")}`);
   if (f.Summary.length > 250) throw new Error(`the AMO summary is ${f.Summary.length} characters; the limit is 250`);
+  if (f.Slug.length > 30) throw new Error(`the AMO slug is ${f.Slug.length} characters; the limit is 30`);
   const shotsDir = join(docs, "screenshots");
   const screenshots = existsSync(shotsDir)
     ? readdirSync(shotsDir)
