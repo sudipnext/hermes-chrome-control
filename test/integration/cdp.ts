@@ -110,14 +110,20 @@ export class CdpClient {
     const url = `${await this.extensionBase()}popup.html#harness`;
     const { targetId } = await this.send<{ targetId: string }>("Target.createTarget", { url, background: true });
     try {
+      // The target reports its URL before the extension document commits, so
+      // an early evaluate can land in the initial blank document, where
+      // chrome.storage is undefined. Wait for the extension context first.
+      const ready = `location.href === ${JSON.stringify(url)} && typeof chrome !== "undefined" && !!chrome.storage`;
       for (let i = 0; ; i++) {
         try {
-          return await this.evaluate<T>(url, expression);
+          if (await this.evaluate<boolean>(url, ready)) break;
+          if (i > 100) throw new Error(`extension page never became ready: ${url}`);
         } catch (err) {
-          if (i > 50 || !/no page target/.test(String(err))) throw err;
-          await new Promise((r) => setTimeout(r, 100));
+          if (i > 100 || !/no page target/.test(String(err))) throw err;
         }
+        await new Promise((r) => setTimeout(r, 100));
       }
+      return await this.evaluate<T>(url, expression);
     } finally {
       this.sessions.delete(url);
       await this.send("Target.closeTarget", { targetId });
