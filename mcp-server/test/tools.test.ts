@@ -109,7 +109,12 @@ describe("MCP tools", () => {
       ].sort(),
     );
     const navigate = tools.find((t) => t.name === "navigate")!;
-    expect(Object.keys(navigate.inputSchema.properties ?? {}).sort()).toEqual(["action", "tabId", "timeoutMs", "url"]);
+    expect(Object.keys(navigate.inputSchema.properties ?? {}).sort()).toEqual(["action", "browser", "tabId", "timeoutMs", "url"]);
+    // Every browser tool takes `browser`; status and wait don't.
+    for (const tool of tools) {
+      const has = Object.keys(tool.inputSchema.properties ?? {}).includes("browser");
+      expect([tool.name, has]).toEqual([tool.name, !["status", "wait"].includes(tool.name)]);
+    }
   });
 
   it("connects lazily, on the first tool call", async () => {

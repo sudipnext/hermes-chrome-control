@@ -14,10 +14,12 @@ import {
   type RequestId,
 } from "@hermes-chrome-control/shared";
 import type { Logger } from "./log.js";
-import { listenUnixSocket } from "./socket.js";
+import { listenUnixSocket, type ListeningSocket } from "./socket.js";
 
 export interface HostOptions {
   socketPath: string;
+  /** More sockets answering like socketPath (the pre-0.1.4 Chrome path). */
+  aliasPaths?: string[];
   /** Native messaging input from Chrome (process.stdin). */
   input: Readable;
   /** Native messaging output to Chrome (process.stdout). */
@@ -107,7 +109,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
     }
   };
 
-  const server = createServer((socket) => {
+  const onConnection = (socket: Socket) => {
     if (client) {
       log("rejecting second client");
       sendToClient(socket, {
@@ -141,10 +143,22 @@ export async function startHost(options: HostOptions): Promise<Host> {
       for (const [id, entry] of pending) if (entry.client === socket) pending.delete(id);
       if (client === socket) client = null;
     });
-  });
+  };
+  const server = createServer(onConnection);
 
   const listening = await listenUnixSocket(socketPath, server);
   log("listening on", socketPath);
+  // Aliases share the one-client slot. One that can't be taken (an older
+  // host still holds it) is skipped: the main socket is what counts.
+  const aliases: ListeningSocket[] = [];
+  for (const alias of options.aliasPaths ?? []) {
+    try {
+      aliases.push(await listenUnixSocket(alias, createServer(onConnection)));
+      log("also listening on", alias);
+    } catch (err) {
+      log(`not listening on alias ${alias}:`, err instanceof Error ? err.message : err);
+    }
+  }
 
   let resolveClosed!: () => void;
   const closed = new Promise<void>((resolve) => (resolveClosed = resolve));
@@ -167,7 +181,7 @@ export async function startHost(options: HostOptions): Promise<Host> {
         setTimeout(() => socket.destroy(), 1000).unref();
       }
       input.off("data", onInput);
-      await listening.close();
+      await Promise.all([listening.close(), ...aliases.map((a) => a.close())]);
       resolveClosed();
     })();
     return closing;

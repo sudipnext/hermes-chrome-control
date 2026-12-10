@@ -13,8 +13,37 @@ export const NATIVE_HOST_NAME = "com.sudipnext.hermes_chrome_control";
  */
 export const EXTENSION_ID = "dempbkmlkdjninmhjbdmbjpclfegjkaf";
 
-/** Socket file name under $XDG_RUNTIME_DIR. */
+/**
+ * The Firefox add-on ID (browser_specific_settings.gecko.id in the Firefox
+ * manifest). Firefox host manifests allow it in allowed_extensions.
+ */
+export const GECKO_ID = "hermes-chrome-control@sudipnext.github.io";
+
+/** The browsers the extension runs in. Each has its own native host socket. */
+export type BrowserName = "chrome" | "firefox";
+export const BROWSERS: readonly BrowserName[] = ["chrome", "firefox"];
+
+/** Display names, for messages. */
+export const BROWSER_LABELS: Record<BrowserName, string> = { chrome: "Chrome", firefox: "Firefox" };
+
+/**
+ * How the extension delivers input: "trusted" (Chrome, CDP: the page sees
+ * isTrusted events) or "synthetic" (Firefox without WebDriver BiDi: DOM
+ * events dispatched from a content script).
+ */
+export type InputMode = "trusted" | "synthetic";
+
+/**
+ * The socket file name under $XDG_RUNTIME_DIR before there was one socket
+ * per browser (0.1.3 and older). The Chrome host still answers on it, as an
+ * alias of the Chrome socket, for one release.
+ */
 export const SOCKET_FILE_NAME = "hermes-chrome-control.sock";
+
+/** Socket file name under $XDG_RUNTIME_DIR for one browser's native host. */
+export function socketFileName(browser: BrowserName): string {
+  return `hermes-chrome-control-${browser}.sock`;
+}
 
 export type RequestId = string | number;
 
@@ -87,6 +116,10 @@ export const ErrorCodes = {
   PageUnresponsive: "page_unresponsive",
   /** The MCP server gave up waiting for a response. */
   Timeout: "timeout",
+  /** The tool exists, but the Firefox extension can't do it yet. */
+  NotYetSupportedInFirefox: "not_yet_supported_in_firefox",
+  /** The request named a browser that isn't connected, or none is. */
+  BrowserNotConnected: "browser_not_connected",
 } as const;
 
 /**
@@ -109,6 +142,10 @@ export interface PingResult {
   version: string;
   /** The user turned on "Allow all sites" (no approval prompts). Absent from 0.1.1 and older. */
   allowAllSites?: boolean;
+  /** The browser the extension runs in. Absent from 0.1.3 and older (Chrome only). */
+  browser?: BrowserName;
+  /** How input reaches the page. Absent from 0.1.3 and older ("trusted"). */
+  inputMode?: InputMode;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

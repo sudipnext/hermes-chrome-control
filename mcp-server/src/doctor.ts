@@ -2,8 +2,9 @@
 // sets up (node, host manifests, socket, extension, Hermes MCP entry) and
 // prints what to do about the broken ones.
 import { accessSync, constants, existsSync, readFileSync } from "node:fs";
-import { join } from "node:path";
-import { EXTENSION_ID, NATIVE_HOST_NAME } from "@hermes-chrome-control/shared";
+import { dirname, join } from "node:path";
+import { BROWSER_LABELS, EXTENSION_ID, GECKO_ID, NATIVE_HOST_NAME } from "@hermes-chrome-control/shared";
+import type { ClientSocket } from "@hermes-chrome-control/shared/socket-path";
 import { BridgeError, SocketBridge, type Connector } from "./bridge.js";
 
 /** The name install.sh registers the MCP server under in Hermes. */
@@ -54,7 +55,10 @@ export interface DoctorOptions {
   nodePath: string;
   /** Path of the MCP server entry Hermes should start (this file's bundle). */
   mcpEntry: string;
+  /** The Chrome socket (and the only one checked when `sockets` is not given). */
   socketPath: string;
+  /** Every browser's socket (from clientSockets()). */
+  sockets?: ClientSocket[];
   /** Opens the socket; tests pass a fake. */
   connect?: Connector;
   pingTimeoutMs?: number;
@@ -82,15 +86,50 @@ function checkNode(opts: DoctorOptions): Check {
   };
 }
 
+/**
+ * Where Firefox reads native messaging host manifests (per user).
+ * Keep in sync with firefox_hosts_dir in install.sh and uninstall.sh.
+ */
+export function firefoxHostsDir(platform: NodeJS.Platform, home: string): string {
+  return platform === "darwin"
+    ? join(home, "Library", "Application Support", "Mozilla", "NativeMessagingHosts")
+    : join(home, ".mozilla", "native-messaging-hosts");
+}
+
+/** The Firefox host manifest, when Firefox's profile directory exists. */
+export function checkFirefoxManifest(opts: DoctorOptions): Check | undefined {
+  const dir = firefoxHostsDir(opts.platform, opts.home);
+  if (!existsSync(dirname(dir))) return undefined;
+  const name = "host manifest (Firefox)";
+  const file = join(dir, `${NATIVE_HOST_NAME}.json`);
+  if (!existsSync(file)) return { name, status: "warn", detail: `missing ${file} (needed only for Firefox)`, fix: REINSTALL };
+  let manifest: { path?: unknown; allowed_extensions?: unknown };
+  try {
+    manifest = JSON.parse(readFileSync(file, "utf8"));
+  } catch (err) {
+    return { name, status: "fail", detail: `${file} is not valid JSON: ${(err as Error).message}`, fix: REINSTALL };
+  }
+  if (!Array.isArray(manifest.allowed_extensions) || !manifest.allowed_extensions.includes(GECKO_ID)) {
+    return { name, status: "fail", detail: `${file} does not allow ${GECKO_ID}`, fix: REINSTALL };
+  }
+  const launcher = typeof manifest.path === "string" ? manifest.path : "";
+  if (!launcher || !isExecutable(launcher)) {
+    return { name, status: "fail", detail: `launcher ${launcher || "(none)"} is missing or not executable`, fix: REINSTALL };
+  }
+  return { name, status: "ok", detail: file };
+}
+
 /** One check per browser whose user data directory exists. */
 export function checkHostManifests(opts: DoctorOptions): Check[] {
   const browsers = browserDirs(opts.platform, opts.home, opts.env).filter((b) => existsSync(b.dir));
+  const firefox = checkFirefoxManifest(opts);
+  if (browsers.length === 0 && firefox) return [firefox];
   if (browsers.length === 0) {
     return [
       {
         name: "browsers",
         status: "fail",
-        detail: "no Google Chrome, Chromium, Brave or Microsoft Edge profile found",
+        detail: "no Google Chrome, Chromium, Brave, Microsoft Edge or Firefox profile found",
         fix: "start your browser once, then re-run the installer",
       },
     ];
@@ -125,6 +164,42 @@ export function checkHostManifests(opts: DoctorOptions): Check[] {
       }
     }
     return { name, status: "ok", detail: file };
+  }).concat(firefox ? [firefox] : []);
+}
+
+/**
+ * Chrome's checks keep their names ("socket", "extension"); Firefox's are
+ * suffixed. A browser that isn't running is only a warning while another
+ * one is connected.
+ */
+export async function checkConnections(opts: DoctorOptions): Promise<Check[]> {
+  const sockets = opts.sockets ?? [{ browser: "chrome" as const, path: opts.socketPath }];
+  const results = await Promise.all(
+    sockets.map(async (socket) => {
+      let checks = await checkConnection({ ...opts, socketPath: socket.path });
+      if (socket.fallback && checks[1]?.status === "fail" && /not running/.test(checks[1].detail)) {
+        const old = await checkConnection({ ...opts, socketPath: socket.fallback });
+        if (old[1]?.status === "ok") checks = old;
+      }
+      return { browser: socket.browser, checks };
+    }),
+  );
+  const anyUp = results.some((r) => r.checks[1]?.status === "ok");
+  return results.flatMap(({ browser, checks }) => {
+    if (browser !== "chrome") {
+      const label = BROWSER_LABELS[browser];
+      checks = checks.map((c) => ({
+        ...c,
+        name: `${c.name} (${label})`,
+        ...(c.fix ? { fix: c.fix.replace(/open Chrome.*$/, `open ${label} and check about:addons: Hermes Firefox Control must be installed and enabled`) } : {}),
+      }));
+    }
+    // Firefox not running is fine when Chrome is (and the other way round).
+    if (anyUp || browser !== "chrome") {
+      checks = checks.map((c) => (c.status === "fail" && /not running|nothing listening/.test(c.detail) ? { ...c, status: "warn" as const } : c));
+    }
+    if (!anyUp && browser !== "chrome") return [];
+    return checks;
   });
 }
 
@@ -218,7 +293,7 @@ export async function runDoctor(opts: DoctorOptions): Promise<Check[]> {
     return checks;
   }
   checks.push(...checkHostManifests(opts));
-  checks.push(...(await checkConnection(opts)));
+  checks.push(...(await checkConnections(opts)));
   checks.push(checkHermes(opts));
   return checks;
 }

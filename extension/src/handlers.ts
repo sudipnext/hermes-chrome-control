@@ -7,6 +7,8 @@ import {
   type PingResult,
   type Request,
   type Response,
+  type BrowserName,
+  type InputMode,
 } from "@hermes-chrome-control/shared";
 import type { InputController } from "./input.js";
 import type { PageReader } from "./page-reader.js";
@@ -15,15 +17,24 @@ import type { TabController } from "./tabs.js";
 
 export type Handler = (params: unknown) => unknown | Promise<unknown>;
 
+/** What each tool group needs; CdpDriver and DomDriver each provide them. */
+export type InputHandlers = Pick<InputController, "screenshot" | "click" | "mouseMove" | "drag" | "scroll" | "type" | "key">;
+export type ReaderHandlers = Pick<PageReader, "read" | "find" | "getText" | "formInput">;
+export type ScriptHandlers = Pick<PageScripts, "evaluate" | "dialog">;
+
 export interface HandlerContext {
   version: string;
+  /** The browser this build runs in (reported by ping). */
+  browser?: BrowserName;
+  /** How input reaches pages (reported by ping). */
+  inputMode?: InputMode;
   /** Read-only view of the user's "Allow all sites" setting, for ping (and so the status tool). */
   allowAllSites?: () => Promise<boolean>;
   /** Omitted in tests that only exercise ping and dispatch. */
   tabs?: TabController;
-  input?: InputController;
-  reader?: PageReader;
-  scripts?: PageScripts;
+  input?: InputHandlers;
+  reader?: ReaderHandlers;
+  scripts?: ScriptHandlers;
 }
 
 export function createHandlers(context: HandlerContext): Map<string, Handler> {
@@ -34,6 +45,8 @@ export function createHandlers(context: HandlerContext): Map<string, Handler> {
         pong: true,
         version: context.version,
         allowAllSites: (await context.allowAllSites?.()) ?? false,
+        ...(context.browser ? { browser: context.browser } : {}),
+        ...(context.inputMode ? { inputMode: context.inputMode } : {}),
       }),
     ],
   ]);

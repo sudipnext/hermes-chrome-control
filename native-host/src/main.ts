@@ -4,9 +4,11 @@
 //
 // stdout carries native messaging frames only. Everything else goes to the log
 // file (HERMES_CHROME_CONTROL_LOG, default ~/.local/state/hermes-chrome-control/native-host.log).
+import { hostSockets } from "@hermes-chrome-control/shared/socket-path";
+import { browserFromLaunch } from "./browser.js";
 import { startHost } from "./host.js";
 import { defaultLogPath, fileLogger } from "./log.js";
-import { HostAlreadyRunningError, defaultSocketPath } from "./socket.js";
+import { HostAlreadyRunningError } from "./socket.js";
 
 const log = fileLogger(defaultLogPath());
 
@@ -21,12 +23,15 @@ process.on("uncaughtException", (err) => {
 process.on("unhandledRejection", (err) => log("unhandled rejection:", err));
 
 async function main(): Promise<void> {
-  // Chrome passes the caller's origin, e.g. chrome-extension://<id>/
-  log("starting; args:", process.argv.slice(2));
-  const socketPath = defaultSocketPath();
+  // Chrome passes the caller's origin, e.g. chrome-extension://<id>/; Firefox
+  // the host manifest path and the add-on ID.
+  const args = process.argv.slice(2);
+  const browser = browserFromLaunch(args);
+  log("starting; args:", args, "browser:", browser);
+  const { path: socketPath, aliases } = hostSockets(browser);
   let host;
   try {
-    host = await startHost({ socketPath, input: process.stdin, output: process.stdout, log });
+    host = await startHost({ socketPath, aliasPaths: aliases, input: process.stdin, output: process.stdout, log });
   } catch (err) {
     log(err instanceof HostAlreadyRunningError ? err.message : err);
     process.exit(1);

@@ -34,6 +34,7 @@ set -euo pipefail
 REPO="sudipnext/hermes-chrome-control"
 HOST_NAME="com.sudipnext.hermes_chrome_control"
 EXTENSION_ID="dempbkmlkdjninmhjbdmbjpclfegjkaf"
+GECKO_ID="hermes-chrome-control@sudipnext.github.io"
 HERMES_SERVER_NAME="chrome-control"
 MIN_NODE_MAJOR=20
 
@@ -66,6 +67,22 @@ browser_list() {
         "Brave" "$base/BraveSoftware/Brave-Browser" "brave-browser:brave" \
         "Microsoft Edge" "$base/microsoft-edge" "microsoft-edge:microsoft-edge-stable"
       ;;
+  esac
+}
+
+# Where Firefox looks for native messaging host manifests (per user).
+# Keep in sync with firefoxHostsDir() in mcp-server/src/doctor.ts and uninstall.sh.
+firefox_hosts_dir() {
+  case "$(os_name)" in
+    Darwin) printf '%s' "$HOME/Library/Application Support/Mozilla/NativeMessagingHosts" ;;
+    *) printf '%s' "$HOME/.mozilla/native-messaging-hosts" ;;
+  esac
+}
+
+firefox_installed() {
+  case "$(os_name)" in
+    Darwin) browser_binary "/Applications/Firefox.app:$HOME/Applications/Firefox.app" >/dev/null ;;
+    *) browser_binary "firefox:firefox-esr" >/dev/null ;;
   esac
 }
 
@@ -393,6 +410,11 @@ main() {
   cp -R "$root/$version/extension" "$root/extension.new"
   rm -rf "$root/extension"
   mv "$root/extension.new" "$root/extension"
+  # The Firefox build, next to it (releases from 0.1.4 on).
+  rm -rf "$root/extension-firefox"
+  if [[ -d "$root/$version/extension-firefox" ]]; then
+    cp -R "$root/$version/extension-firefox" "$root/extension-firefox"
+  fi
 
   # 3. Launchers. Chrome and Hermes start them without a login shell's PATH,
   # so they pin the node binary.
@@ -442,6 +464,28 @@ EOF
     [[ -z "$first_bin" && -n "$bin" ]] && first_bin="$bin"
   done <<<"$browsers"
 
+  # Firefox reads host manifests from one per-user directory (allowed_extensions
+  # instead of allowed_origins). The snap Firefox reads the same directory
+  # through the WebExtensions portal and runs the host outside the sandbox.
+  local ff_dir ff_found=0
+  ff_dir="$(firefox_hosts_dir)"
+  if firefox_installed || [[ -d "$(dirname "$ff_dir")" ]]; then
+    ff_found=1
+    mkdir -p "$ff_dir"
+    manifest="$ff_dir/$HOST_NAME.json"
+    cat >"$manifest" <<EOF
+{
+  "name": "$HOST_NAME",
+  "description": "Hermes Chrome Control native messaging host",
+  "path": "$(json_escape "$root/bin/hermes-chrome-control-host")",
+  "type": "stdio",
+  "allowed_extensions": ["$GECKO_ID"]
+}
+EOF
+    printf '%s\n' "$manifest" >>"$root/manifests.txt"
+    say "Registered the native host for Firefox: $manifest"
+  fi
+
   # 5. Hermes.
   register_hermes
 
@@ -463,6 +507,15 @@ Then ask Hermes: "open presenton.ai in Chrome and take a screenshot".
 
 Check the setup: hermes-chrome-control doctor
 EOF
+  if [[ $ff_found -eq 1 && -d "$root/extension-firefox" ]]; then
+    cat <<EOF
+
+Firefox (139 or newer): the signed add-on comes with a later release. To try
+this build now, open about:debugging#/runtime/this-firefox, click "Load
+Temporary Add-on" and pick $root/extension-firefox/manifest.json
+(it stays until Firefox restarts).
+EOF
+  fi
   case ":$PATH:" in
     *":$user_bin:"*) ;;
     *) say "  ($user_bin is not on your PATH; run $user_bin/hermes-chrome-control doctor)" ;;

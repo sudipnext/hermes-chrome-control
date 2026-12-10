@@ -103,6 +103,11 @@ export class SocketBridge {
     return this.socket !== null;
   }
 
+  /** Connect now if not connected; rejects like a request would. */
+  async connectNow(): Promise<void> {
+    await this.ensureConnected();
+  }
+
   /**
    * Send one request and resolve with its result. Rejects with BridgeError:
    * the extension's own error code, `extension_disconnected` if there is no
