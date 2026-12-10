@@ -34,7 +34,7 @@ It downloads the latest release, checks it against the release's `SHA256SUMS`, a
   below, and opens `chrome://extensions`.
 
 Running it again is safe. Options go after `bash -s --`, e.g.
-`curl -fsSL .../install.sh | bash -s -- --version v0.1.2 --yes`:
+`curl -fsSL .../install.sh | bash -s -- --version v0.1.3 --yes`:
 
 | Option | |
 | --- | --- |
@@ -298,7 +298,7 @@ do:
 
 ```sh
 npm install && npm run release
-./install.sh --tarball dist-release/hermes-chrome-control-0.1.2.tar.gz
+./install.sh --tarball dist-release/hermes-chrome-control-0.1.3.tar.gz
 ```
 
 or point Chrome and Hermes straight at the checkout's `dist/` folders with
