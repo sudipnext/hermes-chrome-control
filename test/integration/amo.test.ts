@@ -97,6 +97,7 @@ describe("AMO submission plan (amo-submit.mjs --dry-run)", () => {
     approvalNotes: string;
     privacyPolicy: string;
     screenshots: Array<{ path: string; caption?: string }>;
+    icon: string;
   };
 
   beforeAll(() => {
@@ -140,6 +141,12 @@ describe("AMO submission plan (amo-submit.mjs --dry-run)", () => {
     expect([...plan.approvalNotes].length).toBeLessThanOrEqual(3000);
     expect(plan.approvalNotes).toContain("docs/amo/reviewer-guide.md");
     expect(existsSync(join(repoRoot, "docs/amo/reviewer-guide.md"))).toBe(true);
+  });
+
+  it("uses the manifest's 128 px icon as the listing icon", () => {
+    expect(plan.icon).toBe(join(repoRoot, "extension/icons/icon-128.png"));
+    const png = readFileSync(plan.icon);
+    expect([png.readUInt32BE(16), png.readUInt32BE(20)]).toEqual([128, 128]);
   });
 
   it("uploads the committed screenshots with captions", () => {

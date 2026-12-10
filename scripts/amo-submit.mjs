@@ -95,6 +95,7 @@ export function loadListing(root = repoRoot) {
     license: f.License,
     privacyPolicy: plainDoc(readFileSync(join(docs, "privacy-policy.md"), "utf8")),
     approvalNotes,
+    icon: join(root, "extension/icons/icon-128.png"),
     screenshots: screenshots.map((path) => ({ path, caption: captions[basename(path)] })),
   };
 }
@@ -203,8 +204,8 @@ async function main() {
     support_url: listing.supportUrl,
   };
   if (values["dry-run"]) {
-    const { approvalNotes, privacyPolicy, screenshots } = listing;
-    const plan = { guid, release, version, xpi, sourceZip, manifest, metadata, license: listing.license, approvalNotes, privacyPolicy, screenshots };
+    const { approvalNotes, privacyPolicy, screenshots, icon } = listing;
+    const plan = { guid, release, version, xpi, sourceZip, manifest, metadata, license: listing.license, approvalNotes, privacyPolicy, screenshots, icon };
     writeFileSync(join(outDir, "dry-run.json"), `${JSON.stringify(plan, null, 2)}\n`);
     console.log(JSON.stringify(plan, null, 2));
     return;
@@ -257,6 +258,16 @@ async function main() {
     say("Set the privacy policy.");
   } catch (err) {
     manual.push(`privacy policy: paste docs/amo/privacy-policy.md (${err.message})`);
+  }
+
+  // The listing's icon is separate from the manifest's icons on AMO.
+  try {
+    const form = new FormData();
+    form.set("icon", new File([readFileSync(listing.icon)], basename(listing.icon), { type: "image/png" }));
+    await amo("PATCH", addonPath, form);
+    say(`Set the listing icon (${basename(listing.icon)}).`);
+  } catch (err) {
+    manual.push(`icon: upload extension/icons/icon-128.png (${err.message})`);
   }
 
   const after = await amo("GET", addonPath);
