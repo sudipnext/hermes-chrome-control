@@ -36,6 +36,8 @@ export interface DebuggerSessionsOptions {
 
 export class DebuggerSessions {
   private readonly attached = new Set<number>();
+  /** When each session was attached (ms since epoch). */
+  private readonly attachedAt = new Map<number, number>();
   private readonly attaching = new Map<number, Promise<void>>();
   /** Tabs whose session the user canceled, not yet reported to the agent. */
   private readonly canceled = new Set<number>();
@@ -62,6 +64,12 @@ export class DebuggerSessions {
     return this.attached.has(tabId);
   }
 
+  /** Milliseconds since this tab's session was attached (Infinity if unknown). */
+  attachedFor(tabId: number): number {
+    const at = this.attachedAt.get(tabId);
+    return at === undefined ? Number.POSITIVE_INFINITY : Date.now() - at;
+  }
+
   /** Attach to the tab unless already attached. */
   async ensureAttached(tabId: number): Promise<void> {
     if (this.canceled.has(tabId)) {
@@ -79,6 +87,7 @@ export class DebuggerSessions {
       .attach({ tabId }, CDP_VERSION)
       .then(() => {
         this.attached.add(tabId);
+        this.attachedAt.set(tabId, Date.now());
       })
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);

@@ -54,6 +54,12 @@ const BUTTON_BITS: Record<MouseButton, number> = { left: 1, right: 2, middle: 4 
 const DEFAULT_DRAG_STEPS = 10;
 const MAX_DRAG_STEPS = 100;
 const MAX_TEXT_LENGTH = 100_000;
+/**
+ * Attaching shows Chrome's "started debugging this browser" banner, which
+ * resizes the viewport a moment later. Screenshots taken this soon after
+ * attaching wait for the viewport size to settle first.
+ */
+const SETTLE_AFTER_ATTACH_MS = 500;
 
 function invalid(message: string): MethodError {
   return new MethodError(ErrorCodes.InvalidParams, message);
@@ -101,6 +107,14 @@ export class InputController {
     return { geometry, pageX: vv.pageX, pageY: vv.pageY };
   }
 
+  /** measure(), but first let a just-attached session's viewport settle. */
+  private async settledMeasure(tabId: number): ReturnType<InputController["measure"]> {
+    await this.sessions.ensureAttached(tabId);
+    const wait = SETTLE_AFTER_ATTACH_MS - this.sessions.attachedFor(tabId);
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    return this.measure(tabId);
+  }
+
   /** The geometry agent coordinates for this tab refer to. */
   private async currentGeometry(tabId: number): Promise<ScreenGeometry> {
     const known = this.geometry.get(tabId);
@@ -131,7 +145,7 @@ export class InputController {
     const quality = p.quality === undefined ? 80 : Math.round(finite(p.quality, "quality"));
     if (quality < 1 || quality > 100) throw invalid("quality must be between 1 and 100");
     const tabId = await this.tabId(p);
-    const { geometry: measured, pageX, pageY } = await this.measure(tabId);
+    const { geometry: measured, pageX, pageY } = await this.settledMeasure(tabId);
     const dpr = measured.devicePixelRatio;
 
     if (p.region === undefined) {
