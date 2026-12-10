@@ -59,6 +59,8 @@ export const ErrorCodes = {
   DebuggerCanceled: "debugger_canceled",
   /** chrome.debugger could not attach (DevTools open, another debugger, chrome:// page). */
   DebuggerUnavailable: "debugger_unavailable",
+  /** An element ref from read_page that no longer matches the page (navigation, element removed). */
+  StaleRef: "stale_ref",
   /** The MCP server gave up waiting for a response. */
   Timeout: "timeout",
 } as const;

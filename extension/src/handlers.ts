@@ -9,6 +9,7 @@ import {
   type Response,
 } from "@hermes-chrome-control/shared";
 import type { InputController } from "./input.js";
+import type { PageReader } from "./page-reader.js";
 import type { TabController } from "./tabs.js";
 
 export type Handler = (params: unknown) => unknown | Promise<unknown>;
@@ -18,6 +19,7 @@ export interface HandlerContext {
   /** Omitted in tests that only exercise ping and dispatch. */
   tabs?: TabController;
   input?: InputController;
+  reader?: PageReader;
 }
 
 export function createHandlers(context: HandlerContext): Map<string, Handler> {
@@ -41,6 +43,13 @@ export function createHandlers(context: HandlerContext): Map<string, Handler> {
     handlers.set(Methods.Scroll, (p) => input.scroll(p));
     handlers.set(Methods.Type, (p) => input.type(p));
     handlers.set(Methods.Key, (p) => input.key(p));
+  }
+  const reader = context.reader;
+  if (reader) {
+    handlers.set(Methods.ReadPage, (p) => reader.read(p));
+    handlers.set(Methods.Find, (p) => reader.find(p));
+    handlers.set(Methods.GetText, (p) => reader.getText(p));
+    handlers.set(Methods.FormInput, (p) => reader.formInput(p));
   }
   return handlers;
 }

@@ -5,11 +5,15 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
   DEFAULT_NAVIGATION_TIMEOUT_MS,
+  DEFAULT_READ_MAX_CHARS,
   HERMES_GROUP_TITLE,
   MAX_NAVIGATION_TIMEOUT_MS,
+  MAX_READ_MAX_CHARS,
   MAX_WAIT_MS,
   Methods,
+  type GetTextResult,
   type PingResult,
+  type ReadPageResult,
   type ScreenshotResult,
 } from "@hermes-chrome-control/shared";
 import { BridgeError, type SocketBridge } from "./bridge.js";
@@ -139,14 +143,139 @@ export function registerTools(server: McpServer, { bridge, serverVersion }: Tool
   );
 
   registerInputTools(server, bridge);
+  registerPageTools(server, bridge);
 }
 
-const coord = (what: string) => z.number().describe(`${what}, in pixels of the latest screenshot of the tab`);
+const pageTabId = tabId.optional().describe("Tab to read; defaults to the active tab of the Hermes group");
+const maxChars = (what: string) =>
+  z
+    .number()
+    .int()
+    .min(100)
+    .max(MAX_READ_MAX_CHARS)
+    .optional()
+    .describe(`Truncate ${what} at this many characters (default ${DEFAULT_READ_MAX_CHARS})`);
+
+function text(value: string): CallToolResult {
+  return { content: [{ type: "text", text: value }] };
+}
+
+function registerPageTools(server: McpServer, bridge: SocketBridge): void {
+  server.registerTool(
+    "read_page",
+    {
+      description:
+        "Read a Hermes tab as an accessibility tree: one line per node with role, name, value and state " +
+        '(focused, checked, disabled, ...). Controls and landmarks carry a ref like [e12]: pass it as ref to click, ' +
+        "type, scroll, drag, mouse_move or form_input instead of guessing coordinates. Refs last until the page " +
+        'navigates; then call read_page again. filter "interactive" lists only controls, landmarks and headings. ' +
+        "Hidden and zero-size elements are left out; elements outside the viewport are marked offscreen.",
+      inputSchema: {
+        filter: z
+          .enum(["interactive", "all"])
+          .optional()
+          .describe('"all" (default): the whole page, compacted; "interactive": controls, landmarks and headings'),
+        max_chars: maxChars("the tree"),
+        tabId: pageTabId,
+      },
+    },
+    async ({ filter, max_chars, tabId }): Promise<CallToolResult> => {
+      try {
+        const page = await bridge.request<ReadPageResult>(Methods.ReadPage, { filter, maxChars: max_chars, tabId });
+        const notes = [`tab ${page.tabId}`, `${page.refCount} refs`];
+        if (page.framesNotExpanded) notes.push(`${page.framesNotExpanded} frame(s) not expanded`);
+        return text(`Page: ${page.title}\nURL: ${page.url}\n(${notes.join(", ")})\n\n${page.tree}`);
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "find",
+    {
+      description:
+        "Search the tab's latest read_page snapshot by text (case-insensitive, matched against names and values) " +
+        'and/or role (e.g. "button", "link", "textbox", "text"). Returns matching lines with their refs; a match ' +
+        "without its own ref (such as text) reports the nearest enclosing ref as within.",
+      inputSchema: {
+        query: z.string().optional().describe("Text to look for"),
+        role: z.string().optional().describe("Exact role to match"),
+        limit: z.number().int().min(1).max(100).optional().describe("Most matches to return (default 20)"),
+        tabId: pageTabId,
+      },
+    },
+    (args) =>
+      checked(args.query?.trim() || args.role?.trim() ? undefined : "pass a query, a role, or both", () =>
+        bridge.request(Methods.Find, args),
+      ),
+  );
+
+  server.registerTool(
+    "get_text",
+    {
+      description:
+        "Get the readable text of a Hermes tab: the main/article region when the page has one, else the whole body.",
+      inputSchema: { max_chars: maxChars("the text"), tabId: pageTabId },
+    },
+    async ({ max_chars, tabId }): Promise<CallToolResult> => {
+      try {
+        const page = await bridge.request<GetTextResult>(Methods.GetText, { maxChars: max_chars, tabId });
+        return text(`Page: ${page.title}\nURL: ${page.url}\n(tab ${page.tabId}, text of ${page.source})\n\n${page.text}`);
+      } catch (err) {
+        return fail(err);
+      }
+    },
+  );
+
+  server.registerTool(
+    "form_input",
+    {
+      description:
+        "Set a form control by ref, firing input and change events: a select's option (by value or label; an array " +
+        "for multi-selects), a checkbox or radio (true/false), or the whole value of a text input or textarea.",
+      inputSchema: {
+        ref: z.string().regex(/^e\d+$/, 'a ref looks like "e12"').describe("Element ref from read_page or find"),
+        value: z
+          .union([z.string(), z.number(), z.boolean(), z.array(z.string())])
+          .describe("Option value/label, true/false, or text"),
+        tabId: inputTabId,
+      },
+    },
+    (args) => call(() => bridge.request(Methods.FormInput, args)),
+  );
+}
+
+const coord = (what: string) =>
+  z.number().optional().describe(`${what}, in pixels of the latest screenshot of the tab (or pass a ref instead)`);
+const ref = (what = "Element", insteadOfCoords = true) =>
+  z
+    .string()
+    .regex(/^e\d+$/, 'a ref looks like "e12"')
+    .optional()
+    .describe(`${what} ref from read_page or find (e.g. "e12")${insteadOfCoords ? ", instead of coordinates" : ""}`);
 const inputTabId = tabId.optional().describe("Tab to act on; defaults to the active tab of the Hermes group");
+
+/** A point needs x and y, or a ref, but not both. Returns the problem, if any. */
+function targetError(args: { x?: number; y?: number; ref?: string }, what?: string): string | undefined {
+  const name = (k: string) => (what ? `${what}${k[0]!.toUpperCase()}${k.slice(1)}` : k);
+  const hasXY = args.x !== undefined || args.y !== undefined;
+  if (args.ref !== undefined && hasXY) return `pass either ${name("x")}/${name("y")} or ${name("ref")}, not both`;
+  if (args.ref === undefined && (args.x === undefined || args.y === undefined)) {
+    return `pass ${name("x")} and ${name("y")} (screenshot pixels) or ${name("ref")} (from read_page)`;
+  }
+  return undefined;
+}
+
+function checked(problem: string | undefined, run: () => Promise<unknown>): Promise<CallToolResult> {
+  if (problem) return Promise.resolve(fail(new Error(problem)));
+  return call(run);
+}
 
 function registerInputTools(server: McpServer, bridge: SocketBridge): void {
   const coordsNote =
-    "Coordinates are pixels of the latest screenshot of the tab (take one first); they are mapped to the page for you.";
+    "Target either x/y, pixels of the latest screenshot of the tab (take one first; they are mapped to the page for " +
+    "you), or ref, an element ref from read_page (scrolled into view, then its centre is used).";
 
   server.registerTool(
     "screenshot",
@@ -185,66 +314,83 @@ function registerInputTools(server: McpServer, bridge: SocketBridge): void {
   server.registerTool(
     "click",
     {
-      description: `Click at a point in a Hermes tab. ${coordsNote} Returns the CSS-pixel point clicked.`,
+      description: `Click a point or element in a Hermes tab. ${coordsNote} Returns the CSS-pixel point clicked.`,
       inputSchema: {
         x: coord("X"),
         y: coord("Y"),
+        ref: ref(),
         button: z.enum(["left", "right", "middle"]).optional().describe("Mouse button (default left)"),
         clickCount: z.number().int().min(1).max(3).optional().describe("2 = double click, 3 = triple click"),
         modifiers: z.string().optional().describe('Keys held during the click, e.g. "ctrl" or "shift+ctrl"'),
         tabId: inputTabId,
       },
     },
-    (args) => call(() => bridge.request(Methods.Click, args)),
+    (args) => checked(targetError(args), () => bridge.request(Methods.Click, args)),
   );
 
   server.registerTool(
     "mouse_move",
     {
-      description: `Move the mouse to a point in a Hermes tab (hover). ${coordsNote}`,
-      inputSchema: { x: coord("X"), y: coord("Y"), tabId: inputTabId },
+      description: `Move the mouse to a point or element in a Hermes tab (hover). ${coordsNote}`,
+      inputSchema: { x: coord("X"), y: coord("Y"), ref: ref(), tabId: inputTabId },
     },
-    (args) => call(() => bridge.request(Methods.MouseMove, args)),
+    (args) => checked(targetError(args), () => bridge.request(Methods.MouseMove, args)),
   );
 
   server.registerTool(
     "drag",
     {
-      description: `Press the left button at (fromX, fromY), move to (toX, toY) in steps, release. ${coordsNote}`,
+      description:
+        "Press the left button at the start (fromX/fromY or fromRef), move to the end (toX/toY or toRef) in steps, " +
+        `release. ${coordsNote}`,
       inputSchema: {
         fromX: coord("Start X"),
         fromY: coord("Start Y"),
+        fromRef: ref("Start element"),
         toX: coord("End X"),
         toY: coord("End Y"),
+        toRef: ref("End element"),
         steps: z.number().int().min(1).max(100).optional().describe("Intermediate mouse moves (default 10)"),
         tabId: inputTabId,
       },
     },
-    (args) => call(() => bridge.request(Methods.Drag, args)),
+    (args) =>
+      checked(
+        targetError({ x: args.fromX, y: args.fromY, ref: args.fromRef }, "from") ??
+          targetError({ x: args.toX, y: args.toY, ref: args.toRef }, "to"),
+        () => bridge.request(Methods.Drag, args),
+      ),
   );
 
   server.registerTool(
     "scroll",
     {
       description:
-        `Scroll with the mouse wheel at a point (scrolls whatever is under it). ${coordsNote} ` +
+        `Scroll with the mouse wheel at a point or element (scrolls whatever is under it). ${coordsNote} ` +
         "deltaY > 0 scrolls down, deltaX > 0 right, in CSS pixels.",
       inputSchema: {
         x: coord("X"),
         y: coord("Y"),
+        ref: ref(),
         deltaX: z.number().optional().describe("Horizontal scroll amount in CSS px"),
         deltaY: z.number().optional().describe("Vertical scroll amount in CSS px"),
         tabId: inputTabId,
       },
     },
-    (args) => call(() => bridge.request(Methods.Scroll, args)),
+    (args) => checked(targetError(args), () => bridge.request(Methods.Scroll, args)),
   );
 
   server.registerTool(
     "type",
     {
-      description: "Type text into the focused element of a Hermes tab (click the field first). Use key for Enter, Tab and shortcuts.",
-      inputSchema: { text: z.string().min(1).describe("Text to insert"), tabId: inputTabId },
+      description:
+        "Type text into a Hermes tab: into the element ref (clicked first to focus it), or else into the focused " +
+        "element. Use key for Enter, Tab and shortcuts; form_input replaces a field's whole value.",
+      inputSchema: {
+        text: z.string().min(1).describe("Text to insert"),
+        ref: ref("Field to click and type into (optional):", false),
+        tabId: inputTabId,
+      },
     },
     (args) => call(() => bridge.request(Methods.Type, args)),
   );

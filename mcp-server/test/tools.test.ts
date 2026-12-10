@@ -100,6 +100,10 @@ describe("MCP tools", () => {
         "type",
         "key",
         "wait",
+        "read_page",
+        "find",
+        "get_text",
+        "form_input",
       ].sort(),
     );
     const navigate = tools.find((t) => t.name === "navigate")!;
@@ -295,6 +299,70 @@ describe("MCP tools", () => {
     expect((await callTool("type", { text: "" })).isError).toBe(true);
     expect((await callTool("wait", { ms: 10_001 })).isError).toBe(true);
     expect(host.received).toEqual([]);
+  });
+
+  it("accepts refs instead of coordinates and forwards them", async () => {
+    const { host, callTool } = await setup();
+    host.reply = (req) => ({ result: { method: req.method } });
+    await callTool("click", { ref: "e3" });
+    await callTool("mouse_move", { ref: "e4" });
+    await callTool("drag", { fromRef: "e1", toX: 3, toY: 4 });
+    await callTool("scroll", { ref: "e5", deltaY: 100 });
+    await callTool("type", { text: "hi", ref: "e6" });
+    await callTool("form_input", { ref: "e7", value: true });
+    await callTool("form_input", { ref: "e8", value: ["a", "b"] });
+    expect(host.received.map((r) => [r.method, r.params])).toEqual([
+      ["input.click", { ref: "e3" }],
+      ["input.mouseMove", { ref: "e4" }],
+      ["input.drag", { fromRef: "e1", toX: 3, toY: 4 }],
+      ["input.scroll", { ref: "e5", deltaY: 100 }],
+      ["input.type", { text: "hi", ref: "e6" }],
+      ["page.formInput", { ref: "e7", value: true }],
+      ["page.formInput", { ref: "e8", value: ["a", "b"] }],
+    ]);
+  });
+
+  it("rejects bad or ambiguous targets before they reach the extension", async () => {
+    const { host, callTool } = await setup();
+    const both = await callTool("click", { x: 1, y: 2, ref: "e1" });
+    expect(both.isError).toBe(true);
+    expect(text(both)).toMatch(/either x\/y or ref, not both/);
+    expect(text(await callTool("click", {}))).toMatch(/pass x and y .* or ref/);
+    expect(text(await callTool("drag", { fromRef: "e1", toX: 1 }))).toMatch(/pass toX and toY/);
+    expect((await callTool("click", { ref: "button" })).isError).toBe(true);
+    expect((await callTool("find", {})).isError).toBe(true);
+    expect((await callTool("read_page", { max_chars: 5 })).isError).toBe(true);
+    expect((await callTool("form_input", { ref: "e1" })).isError).toBe(true);
+    expect(host.received).toEqual([]);
+  });
+
+  it("returns read_page and get_text as text with a header", async () => {
+    const { host, callTool } = await setup();
+    host.reply = (req) =>
+      req.method === "page.read"
+        ? {
+            result: {
+              tabId: 3,
+              url: "https://example.com/",
+              title: "Example",
+              tree: '- RootWebArea "Example"\n  - button "Go" [e1]',
+              refCount: 1,
+              truncated: false,
+              framesNotExpanded: 1,
+            },
+          }
+        : {
+            result: { tabId: 3, url: "https://example.com/", title: "Example", source: "main", text: "Hello", truncated: false },
+          };
+    const read = await callTool("read_page", { filter: "interactive", max_chars: 500 });
+    expect(text(read)).toBe(
+      'Page: Example\nURL: https://example.com/\n(tab 3, 1 refs, 1 frame(s) not expanded)\n\n- RootWebArea "Example"\n  - button "Go" [e1]',
+    );
+    expect(text(await callTool("get_text", {}))).toBe("Page: Example\nURL: https://example.com/\n(tab 3, text of main)\n\nHello");
+    expect(host.received.map((r) => [r.method, r.params])).toEqual([
+      ["page.read", { filter: "interactive", maxChars: 500 }],
+      ["page.getText", {}],
+    ]);
   });
 
   it("wait sleeps locally without the extension", async () => {

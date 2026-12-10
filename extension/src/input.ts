@@ -39,7 +39,14 @@ export interface TabResolver {
   resolveTab(tabId: unknown): Promise<{ id?: number }>;
 }
 
+/** Resolves element refs from read_page to viewport points (CSS px). */
+export interface RefResolver {
+  refPoint(tabId: number, ref: unknown, options?: { scroll?: boolean }): Promise<{ x: number; y: number }>;
+}
+
 export interface InputControllerOptions {
+  /** Element refs; without it, only x/y coordinates are accepted. */
+  refs?: RefResolver;
   /** Delivers pointer events to the tab's content side (the overlay). */
   notifyPointer?: (tabId: number, message: PointerMessage) => void;
   /** Long-side limit for screenshots (default 1568). */
@@ -222,6 +229,31 @@ export class InputController {
     return screenshotToCss(sx, sy, g);
   }
 
+  /**
+   * The CSS point for x/y (screenshot pixels) or a ref (element centre,
+   * scrolled into view unless scroll is false).
+   */
+  private async point(
+    tabId: number,
+    x: unknown,
+    y: unknown,
+    ref: unknown,
+    what = "point",
+    scroll = true,
+  ): Promise<{ x: number; y: number; ref?: string }> {
+    const label = what === "point" ? "" : `${what} `;
+    if (ref !== undefined) {
+      if (x !== undefined || y !== undefined) throw invalid(`pass either ${label}x/y or a ${label}ref, not both`);
+      if (!this.options.refs) throw invalid("element refs are not available");
+      const at = await this.options.refs.refPoint(tabId, ref, { scroll });
+      return { ...at, ref: ref as string };
+    }
+    if (x === undefined || y === undefined) {
+      throw invalid(`pass ${label}x and ${label}y (screenshot pixels) or a ${label}ref from read_page`);
+    }
+    return this.toCss(tabId, x, y, what);
+  }
+
   private pointer(tabId: number, x: number, y: number, action: PointerAction): void {
     try {
       this.options.notifyPointer?.(tabId, { type: POINTER_MESSAGE_TYPE, x, y, action });
@@ -247,23 +279,34 @@ export class InputController {
       throw invalid((err as Error).message);
     }
     const tabId = await this.tabId(p);
-    const { x, y } = await this.toCss(tabId, p.x, p.y);
+    const at = await this.point(tabId, p.x, p.y, p.ref);
+    await this.press(tabId, at.x, at.y, button, clickCount, modifiers);
+    return { tabId, ...at };
+  }
+
+  private async press(
+    tabId: number,
+    x: number,
+    y: number,
+    button: MouseButton,
+    clickCount: number,
+    modifiers: number,
+  ): Promise<void> {
     this.pointer(tabId, x, y, "click");
     await this.mouse(tabId, { type: "mouseMoved", x, y, modifiers });
     for (let n = 1; n <= clickCount; n++) {
       await this.mouse(tabId, { type: "mousePressed", x, y, button, buttons: BUTTON_BITS[button], clickCount: n, modifiers });
       await this.mouse(tabId, { type: "mouseReleased", x, y, button, buttons: 0, clickCount: n, modifiers });
     }
-    return { tabId, x, y };
   }
 
   async mouseMove(params: unknown): Promise<PointerResult> {
     const p = (params ?? {}) as PointParams;
     const tabId = await this.tabId(p);
-    const { x, y } = await this.toCss(tabId, p.x, p.y);
-    this.pointer(tabId, x, y, "move");
-    await this.mouse(tabId, { type: "mouseMoved", x, y });
-    return { tabId, x, y };
+    const at = await this.point(tabId, p.x, p.y, p.ref);
+    this.pointer(tabId, at.x, at.y, "move");
+    await this.mouse(tabId, { type: "mouseMoved", x: at.x, y: at.y });
+    return { tabId, ...at };
   }
 
   async drag(params: unknown): Promise<PointerResult> {
@@ -273,8 +316,12 @@ export class InputController {
       throw invalid(`steps must be an integer from 1 to ${MAX_DRAG_STEPS}`);
     }
     const tabId = await this.tabId(p);
-    const from = await this.toCss(tabId, p.fromX, p.fromY, "from");
-    const to = await this.toCss(tabId, p.toX, p.toY, "to");
+    let from = await this.point(tabId, p.fromX, p.fromY, p.fromRef, "from");
+    const to = await this.point(tabId, p.toX, p.toY, p.toRef, "to");
+    // Scrolling the target into view may have moved the start element.
+    if (p.fromRef !== undefined && p.toRef !== undefined) {
+      from = await this.point(tabId, undefined, undefined, p.fromRef, "from", false);
+    }
     this.pointer(tabId, from.x, from.y, "drag");
     await this.mouse(tabId, { type: "mouseMoved", x: from.x, y: from.y });
     await this.mouse(tabId, { type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1 });
@@ -285,7 +332,7 @@ export class InputController {
     }
     this.pointer(tabId, to.x, to.y, "drag");
     await this.mouse(tabId, { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1 });
-    return { tabId, x: to.x, y: to.y };
+    return { tabId, ...to };
   }
 
   async scroll(params: unknown): Promise<PointerResult> {
@@ -294,11 +341,12 @@ export class InputController {
     const deltaY = p.deltaY === undefined ? 0 : finite(p.deltaY, "deltaY");
     if (deltaX === 0 && deltaY === 0) throw invalid("pass a non-zero deltaX or deltaY");
     const tabId = await this.tabId(p);
-    const { x, y } = await this.toCss(tabId, p.x, p.y);
+    const at = await this.point(tabId, p.x, p.y, p.ref);
+    const { x, y } = at;
     this.pointer(tabId, x, y, "scroll");
     await this.mouse(tabId, { type: "mouseMoved", x, y });
     await this.mouse(tabId, { type: "mouseWheel", x, y, deltaX, deltaY });
-    return { tabId, x, y };
+    return { tabId, ...at };
   }
 
   async type(params: unknown): Promise<InputResult> {
@@ -306,6 +354,11 @@ export class InputController {
     if (typeof p.text !== "string" || p.text === "") throw invalid("text must be a non-empty string");
     if (p.text.length > MAX_TEXT_LENGTH) throw invalid(`text is longer than ${MAX_TEXT_LENGTH} characters`);
     const tabId = await this.tabId(p);
+    if (p.ref !== undefined) {
+      // Focus the element the way a user would: click it.
+      const at = await this.point(tabId, undefined, undefined, p.ref);
+      await this.press(tabId, at.x, at.y, "left", 1, 0);
+    }
     await this.sessions.send(tabId, "Input.insertText", { text: p.text });
     return { tabId };
   }
