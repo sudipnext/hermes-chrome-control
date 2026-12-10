@@ -90,4 +90,45 @@ export class CdpClient {
   close(): void {
     this.ws.close();
   }
+
+  /** The Hermes extension's base URL ("chrome-extension://<id>/"), from its service worker target. */
+  async extensionBase(): Promise<string> {
+    for (let i = 0; ; i++) {
+      const { targetInfos } = await this.send<{ targetInfos: Array<{ type: string; url: string }> }>("Target.getTargets");
+      const worker = targetInfos.find((t) => t.type === "service_worker" && t.url.endsWith("/service-worker.js"));
+      if (worker) return new URL("./", worker.url).href;
+      if (i > 50) throw new Error(`no extension service worker: ${JSON.stringify(targetInfos)}`);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+
+  /**
+   * Run an expression in a throwaway extension page (the popup), which has
+   * chrome.storage access, then close it.
+   */
+  async inExtension<T = any>(expression: string): Promise<T> {
+    const url = `${await this.extensionBase()}popup.html#harness`;
+    const { targetId } = await this.send<{ targetId: string }>("Target.createTarget", { url, background: true });
+    try {
+      for (let i = 0; ; i++) {
+        try {
+          return await this.evaluate<T>(url, expression);
+        } catch (err) {
+          if (i > 50 || !/no page target/.test(String(err))) throw err;
+          await new Promise((r) => setTimeout(r, 100));
+        }
+      }
+    } finally {
+      this.sessions.delete(url);
+      await this.send("Target.closeTarget", { targetId });
+    }
+  }
+
+  /** Mark origins as "Always allow" so tests that aren't about approval don't get prompted. */
+  async approveSites(origins: string[]): Promise<void> {
+    const sites = Object.fromEntries(origins.map((o) => [o, "always"]));
+    await this.inExtension(
+      `chrome.storage.local.get("approvedSites").then((r) => chrome.storage.local.set({ approvedSites: { ...r.approvedSites, ...${JSON.stringify(sites)} } }))`,
+    );
+  }
 }

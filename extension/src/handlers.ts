@@ -10,6 +10,7 @@ import {
 } from "@hermes-chrome-control/shared";
 import type { InputController } from "./input.js";
 import type { PageReader } from "./page-reader.js";
+import type { PageScripts } from "./scripting.js";
 import type { TabController } from "./tabs.js";
 
 export type Handler = (params: unknown) => unknown | Promise<unknown>;
@@ -20,6 +21,7 @@ export interface HandlerContext {
   tabs?: TabController;
   input?: InputController;
   reader?: PageReader;
+  scripts?: PageScripts;
 }
 
 export function createHandlers(context: HandlerContext): Map<string, Handler> {
@@ -50,6 +52,11 @@ export function createHandlers(context: HandlerContext): Map<string, Handler> {
     handlers.set(Methods.Find, (p) => reader.find(p));
     handlers.set(Methods.GetText, (p) => reader.getText(p));
     handlers.set(Methods.FormInput, (p) => reader.formInput(p));
+  }
+  const scripts = context.scripts;
+  if (scripts) {
+    handlers.set(Methods.Evaluate, (p) => scripts.evaluate(p));
+    handlers.set(Methods.Dialog, (p) => scripts.dialog(p));
   }
   return handlers;
 }

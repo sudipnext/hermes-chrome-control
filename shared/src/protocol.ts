@@ -63,6 +63,18 @@ export const ErrorCodes = {
   StaleRef: "stale_ref",
   /** The user pressed Stop (control bar or toolbar popup). */
   StoppedByUser: "stopped_by_user",
+  /** The page's site is on the user's blocklist. */
+  SiteBlocked: "site_blocked",
+  /** The user pressed Deny on the site approval prompt. */
+  SiteDenied: "site_denied",
+  /** Nobody answered the site approval prompt in time. */
+  ApprovalTimeout: "approval_timeout",
+  /** type/form_input into a password, card or one-time-code field. */
+  SensitiveField: "sensitive_field",
+  /** A JavaScript alert/confirm/prompt is open in the tab. */
+  DialogOpen: "dialog_open",
+  /** The js tool's code threw or ran out of time. */
+  ScriptError: "script_error",
   /** The MCP server gave up waiting for a response. */
   Timeout: "timeout",
 } as const;

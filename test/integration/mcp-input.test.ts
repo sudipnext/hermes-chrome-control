@@ -126,6 +126,7 @@ describe.skipIf(!chromeAvailable)("screenshots and input against Chrome", () => 
     browser.launch(["--window-size=1000,700", "--force-device-scale-factor=2", "--remote-debugging-port=0"]);
     await browser.waitForSocket();
     cdp = await CdpClient.connect(browser.profileDir);
+    await cdp.approveSites([new URL(pageUrl).origin]);
 
     const transport = new StdioClientTransport({
       command: process.execPath,

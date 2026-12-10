@@ -25,6 +25,21 @@
   button:hover { background: #dadce0; }
   button.stop { background: #d93025; color: #fff; }
   button.stop:hover { background: #ea4335; }
+  button.allow { background: #1a73e8; color: #fff; }
+  button.allow:hover { background: #4285f4; }
+  button.small { flex: 0; padding: 3px 8px; font-size: 12px; }
+  .actions { display: flex; gap: 6px; margin-top: 6px; }
+  .actions button { padding: 6px; font-size: 12px; }
+  #approvals li { border-bottom: 0; padding: 8px; margin-bottom: 6px; border-radius: 8px; background: #e8f0fe; }
+  li.site { display: flex; align-items: center; gap: 8px; }
+  li.site .title { flex: 1; min-width: 0; }
+  .decision-deny { color: #d93025; }
+  details { padding: 0 14px 10px; }
+  summary { cursor: pointer; font-size: 12px; font-weight: 600; color: #5f6368; text-transform: uppercase; letter-spacing: 0.04em; }
+  textarea { box-sizing: border-box; width: 100%; height: 160px; margin-top: 6px; font: 11px/1.4 ui-monospace, monospace; }
+  .row { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+  #blocklist-status { flex: 1; color: #5f6368; font-size: 12px; }
+  #blocklist-status[data-error] { color: #d93025; }
 </style>
 </head>
 <body>
@@ -32,11 +47,30 @@
   <h1>Hermes</h1>
   <span id="status" class="status" data-state="disconnected">Disconnected</span>
 </header>
+<section id="approvals-section" hidden>
+  <h2>Waiting for you</h2>
+  <ul id="approvals"></ul>
+</section>
 <section>
   <h2>Controlled tabs</h2>
   <ul id="tabs"></ul>
   <p id="empty" class="empty" hidden>No tabs in the "Hermes" group.</p>
 </section>
+<section>
+  <h2>Sites</h2>
+  <ul id="sites"></ul>
+  <p id="no-sites" class="empty" hidden>No sites allowed yet. Hermes asks before acting on a new site.</p>
+</section>
+<details>
+  <summary>Blocked sites</summary>
+  <p class="empty">Hermes never opens or acts on these. One rule per line: <code>host</code>, <code>*.host</code>, <code>host/path</code> or <code>scheme://*</code>; text after # is a note.</p>
+  <textarea id="blocklist" spellcheck="false"></textarea>
+  <div class="row">
+    <span id="blocklist-status"></span>
+    <button id="blocklist-reset" class="small" type="button">Reset</button>
+    <button id="blocklist-save" class="small" type="button">Save</button>
+  </div>
+</details>
 <footer>
   <button id="pause" type="button">Pause</button>
   <button id="stop" class="stop" type="button">Stop all</button>

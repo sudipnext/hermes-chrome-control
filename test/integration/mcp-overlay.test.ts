@@ -140,6 +140,7 @@ describe.skipIf(!chromeAvailable)("overlay, Pause and Stop against Chrome", () =
     browser.launch(["--window-size=800,600", "--force-device-scale-factor=1", "--remote-debugging-port=0"]);
     await browser.waitForSocket();
     cdp = await CdpClient.connect(browser.profileDir);
+    await cdp.approveSites([origin]);
 
     const transport = new StdioClientTransport({
       command: process.execPath,

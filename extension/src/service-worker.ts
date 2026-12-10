@@ -1,19 +1,25 @@
 import {
+  APPROVAL_DECISION_MESSAGE_TYPE,
   CONTROL_MESSAGE_TYPE,
   ErrorCodes,
+  Events,
   HERMES_GROUP_TITLE,
   MethodError,
   NATIVE_HOST_NAME,
+  type ApprovalDecisionMessage,
   type ControlMessage,
   type ControlStatus,
+  type Event as ProtocolEvent,
 } from "@hermes-chrome-control/shared";
 import { AgentControl, STOPPED_MESSAGE } from "./control.js";
-import { DebuggerSessions, type DebuggerApi } from "./debugger.js";
+import { DebuggerSessions, DialogInterrupt, type DebuggerApi } from "./debugger.js";
 import { createHandlers, dispatch } from "./handlers.js";
 import { InputController } from "./input.js";
 import { NativeConnection } from "./native-connection.js";
 import { OverlayManager } from "./overlay-manager.js";
 import { PageReader } from "./page-reader.js";
+import { PageScripts } from "./scripting.js";
+import { SiteGuard, gateHandlers } from "./site-guard.js";
 import { HERMES_GROUP_COLOR, TabController } from "./tabs.js";
 
 const log = (...args: unknown[]) => console.log("[hermes]", ...args);
@@ -34,12 +40,38 @@ const overlay = new OverlayManager(
     },
     send: (tabId, message) => chrome.tabs.sendMessage(tabId, message),
   },
-  () => ({ active: isActive(), paused: control.state.paused }),
+  (tabId) => ({ active: isActive(), paused: control.state.paused, approval: guard.pendingFor(tabId) }),
   log,
 );
 
+const guard = new SiteGuard({
+  local: chrome.storage.local,
+  session: chrome.storage.session,
+  // The prompt lives in the control bar, so the tab needs the overlay.
+  showPrompt: (tabId) => overlay.add(tabId),
+  onChange: () => {
+    overlay.broadcast();
+    updateBadge();
+  },
+});
+
+/** Tell the MCP server about something that happened in a tab. */
+function emit(event: string, data: unknown): void {
+  const message: ProtocolEvent = { event, data };
+  try {
+    connection.send(message);
+  } catch (err) {
+    log("could not send event", event, err);
+  }
+}
+
 const sessions = new DebuggerSessions(chrome.debugger as unknown as DebuggerApi, {
   log,
+  pageEvents: true,
+  onDialog: (tabId, info) => {
+    if (info) log(`dialog opened in tab ${tabId}: ${info.type}`);
+    emit(info ? Events.DialogOpened : Events.DialogClosed, info ?? { tabId });
+  },
   onAttached: (tabId) => overlay.add(tabId),
   onEnded: (tabId) => overlay.remove(tabId),
   onDetached: (tabId, reason) => {
@@ -53,11 +85,15 @@ const input = new InputController(tabs, sessions, {
   notifyPointer: (tabId, message) => overlay.pointer(tabId, message),
   hideOverlay: (tabId) => overlay.hide(tabId),
 });
+const scripts = new PageScripts(tabs, sessions);
 
 const control = new AgentControl({
   onStop: async () => {
     // Nothing reattaches until the agent has been told about the Stop.
-    sessions.block(new MethodError(ErrorCodes.StoppedByUser, STOPPED_MESSAGE));
+    const stopped = new MethodError(ErrorCodes.StoppedByUser, STOPPED_MESSAGE);
+    sessions.block(stopped);
+    // "Allow once" and "Deny" last until Stop.
+    await guard.reset(stopped);
     await sessions.detachAll();
   },
   onStopReported: () => sessions.unblock(),
@@ -88,6 +124,7 @@ chrome.tabs.onUpdated.addListener((tabId, change) => {
   });
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
+  guard.forgetTab(tabId, new MethodError(ErrorCodes.TabNotFound, `tab ${tabId} closed while waiting for site approval`));
   sessions.forget(tabId);
   overlay.forget(tabId);
   forgetTab(tabId);
@@ -109,19 +146,33 @@ chrome.tabGroups.onUpdated.addListener((group) => {
   })();
 });
 
-const handlers = createHandlers({
-  version: chrome.runtime.getManifest().version,
+const handlers = gateHandlers(
+  createHandlers({
+    version: chrome.runtime.getManifest().version,
+    tabs,
+    input,
+    reader,
+    scripts,
+  }),
+  guard,
   tabs,
-  input,
-  reader,
-});
+  {
+    afterAction: async (tabId) => {
+      const open = sessions.dialog(tabId);
+      if (open) throw new DialogInterrupt(open);
+      if (sessions.isAttached(tabId)) await sessions.send(tabId, "Runtime.evaluate", { expression: "0" });
+    },
+  },
+);
 
 let connected = false;
 
 function updateBadge(): void {
   const [text, color, title] = !connected
     ? ["off", "#80868b", "Hermes: disconnected"]
-    : control.state.paused
+    : guard.pending().length > 0
+      ? ["?", "#1a73e8", "Hermes: waiting for you to allow a site"]
+      : control.state.paused
       ? ["||", "#f9ab00", "Hermes: paused"]
       : ["on", "#188038", "Hermes: connected"];
   void chrome.action.setBadgeText({ text }).catch(() => {});
@@ -158,12 +209,24 @@ async function controlStatus(): Promise<ControlStatus> {
     connected,
     ...control.state,
     tabs: list.map((t) => ({ id: t.id, title: t.title, url: t.url, attached: sessions.isAttached(t.id) })),
+    approvals: guard.pending(),
   };
 }
 
 // Stop / Pause / Resume / status from the control bar and the popup.
 chrome.runtime.onMessage.addListener((message: unknown, sender, sendResponse) => {
   if (sender.id !== chrome.runtime.id) return;
+  const decision = message as Partial<ApprovalDecisionMessage> | null;
+  if (decision?.type === APPROVAL_DECISION_MESSAGE_TYPE) {
+    const { id, decision: answer } = decision;
+    if (typeof id !== "string" || (answer !== "once" && answer !== "always" && answer !== "deny")) return;
+    void (async () => {
+      const known = await guard.decide(id, answer);
+      if (known) log(`site approval ${id}: ${answer}`);
+      sendResponse(await controlStatus());
+    })();
+    return true;
+  }
   const m = message as Partial<ControlMessage> | null;
   if (m?.type !== CONTROL_MESSAGE_TYPE) return;
   void (async () => {

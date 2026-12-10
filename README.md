@@ -94,6 +94,8 @@ connected: open Chrome with the Hermes extension enabled".
 | `find` | Text and/or role search over the latest `read_page` snapshot; returns refs |
 | `get_text` | Readable text of the page (main/article region when present), truncated |
 | `form_input` | Set a select, checkbox, radio, input or textarea by `ref` |
+| `js` | Run JavaScript in the page (`Runtime.evaluate`, promises awaited, top-level await); returns the value as JSON, truncated at `max_chars`; `timeoutMs` up to 30 s |
+| `dialog` | Accept or dismiss the open `alert` / `confirm` / `prompt` (with `text` for a prompt) |
 | `wait` | Sleep up to 10 s |
 
 Tab tools refuse tabs outside the "Hermes" group (`tab_not_allowed`), and URLs other
@@ -133,7 +135,9 @@ types, scrolls and drags on a local page at devicePixelRatio 2; `mcp-page.test.t
 form page with a hidden button and iframes, and clicks, types and fills it by ref;
 `mcp-overlay.test.ts` checks the agent pointer (inside the overlay's closed shadow root),
 that the agent's screenshots carry no overlay pixels, and Pause/Stop from the control bar
-and the popup. They check the page
+and the popup; `mcp-safety.test.ts` covers site approval (clicking Allow in the in-page
+prompt), the blocklist, the sensitive-field guard, dialogs and `js`. Tests that aren't about
+approval pre-approve their local origin through extension storage. They check the page
 over a `--remote-debugging-port` DevTools connection. They use `CHROME_PATH` (default: the
 Hermes-managed Chrome for Testing) and are skipped if that binary is missing.
 Branded Google Chrome ignores `--load-extension`, so use Chrome for Testing. The tests
@@ -153,9 +157,30 @@ never touch your real browser profile.
   **Pause** holds new requests until Resume (the MCP server's 30 s request timeout
   still applies). The toolbar badge shows on / off / `||` (connected, disconnected,
   paused); the popup lists the Hermes tabs and has Stop all.
-- Each site needs approval before the agent acts on it; a blocklist covers sensitive
-  sites.
-- Never types passwords, card numbers or one-time codes.
+- **Site approval.** Reading (`screenshot`, `read_page`, `find`, `get_text`,
+  `tabs_list`) needs none. The first action (`click`, `type`, `key`, `scroll`, `drag`,
+  `mouse_move`, `form_input`, `js`) on a new origin shows a prompt in the tab's control
+  bar and in the popup: *Allow once* (until Stop or the browser closes), *Always allow
+  this site* (`chrome.storage.local`), or *Deny*. The call waits up to 60 s, then fails
+  with `approval_timeout` ("waiting for user approval"). The prompt only takes real user
+  clicks (`isTrusted`), and the popup lists approved sites with Revoke. An origin is
+  scheme + host + port; every `file:` page is one origin, every `data:` page another;
+  `about:blank` needs none. The agent can dismiss a dialog anywhere, but can accept one
+  only on an approved site.
+- **Blocklist.** Opening, reading or acting on a blocked page fails with
+  `site_blocked`, also after a redirect. The default list covers `chrome://` and other
+  browser pages, `chrome-extension://`, the Chrome Web Store, Google account security
+  and sign-in challenge pages, password managers, and payment, banking and crypto
+  sites. Edit it in the popup (one `host`, `*.host`, `host/path` or `scheme://*` per
+  line). Nothing on the agent side can change it.
+- **Sensitive fields.** `type`, character keys and `form_input` into
+  `input[type=password]` or a field whose `autocomplete` is `cc-*`, `one-time-code`,
+  `current-password` or `new-password` fail with `sensitive_field`: "ask the user to fill
+  this field themselves".
+- **Dialogs.** `Page.javascriptDialogOpening` reaches the MCP server as a
+  `dialog.opened` event. Every tool result then ends with a note naming the open
+  dialog, and an action that opens one returns the dialog in its result. Other calls
+  on that tab fail with `dialog_open` until the `dialog` tool handles it.
 
 ## Status
 

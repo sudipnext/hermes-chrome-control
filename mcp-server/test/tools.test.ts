@@ -104,6 +104,8 @@ describe("MCP tools", () => {
         "find",
         "get_text",
         "form_input",
+        "js",
+        "dialog",
       ].sort(),
     );
     const navigate = tools.find((t) => t.name === "navigate")!;
@@ -371,5 +373,47 @@ describe("MCP tools", () => {
     const started = Date.now();
     expect(json(await callTool("wait", { ms: 50 }))).toEqual({ waited: 50 });
     expect(Date.now() - started).toBeGreaterThanOrEqual(45);
+  });
+});
+
+describe("js and dialog tools", () => {
+  it("forwards js with its options and dialog actions", async () => {
+    const { host, callTool } = await setup();
+    host.reply = (req) => ({ result: req.method === "page.dialog" ? { tabId: 4, action: "dismiss" } : { output: "2" } });
+    await callTool("js", { code: "1 + 1", timeoutMs: 100, max_chars: 500, tabId: 4 });
+    await callTool("dialog", { action: "dismiss", tabId: 4 });
+    await callTool("dialog", { action: "accept", text: "yes" });
+    expect(host.received.map((r) => [r.method, r.params])).toEqual([
+      ["page.evaluate", { code: "1 + 1", timeoutMs: 100, maxChars: 500, tabId: 4 }],
+      ["page.dialog", { action: "dismiss", tabId: 4 }],
+      ["page.dialog", { action: "accept", text: "yes" }],
+    ]);
+  });
+
+  it("rejects bad js and dialog arguments before they reach the extension", async () => {
+    const { host, callTool } = await setup();
+    expect((await callTool("js", { code: "" })).isError).toBe(true);
+    expect((await callTool("js", { code: "1", timeoutMs: 30_001 })).isError).toBe(true);
+    expect((await callTool("dialog", { action: "ok" })).isError).toBe(true);
+    expect(host.received).toEqual([]);
+  });
+
+  it("mentions open dialogs in every tool result until one is handled or closed", async () => {
+    const { host, callTool } = await setup();
+    host.reply = (req) => ({ result: req.method === "page.dialog" ? { tabId: 3 } : { ok: true } });
+    await callTool("tabs_list");
+    host.send({ event: "dialog.opened", data: { tabId: 3, type: "confirm", message: "Sure?", url: "https://x/" } });
+    await new Promise((r) => setTimeout(r, 10));
+    const listed = await callTool("tabs_list");
+    expect(listed.content).toHaveLength(2);
+    expect((listed.content[1] as { text: string }).text).toMatch(
+      /JavaScript confirm is open in tab 3: "Sure\?"\.\nThe page is blocked until you accept or dismiss it with the dialog tool/,
+    );
+    const handled = await callTool("dialog", { action: "accept", tabId: 3 });
+    expect(handled.content).toHaveLength(1);
+    host.send({ event: "dialog.opened", data: { tabId: 5, type: "alert", message: "x", url: "https://x/" } });
+    host.send({ event: "dialog.closed", data: { tabId: 5 } });
+    await new Promise((r) => setTimeout(r, 10));
+    expect((await callTool("tabs_list")).content).toHaveLength(1);
   });
 });

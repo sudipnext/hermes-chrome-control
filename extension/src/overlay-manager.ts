@@ -3,6 +3,7 @@
 // hides it while a screenshot is captured.
 import {
   OVERLAY_STATE_MESSAGE_TYPE,
+  type ApprovalRequest,
   OVERLAY_VISIBILITY_MESSAGE_TYPE,
   type OverlayStateMessage,
   type OverlayVisibilityMessage,
@@ -19,6 +20,7 @@ export interface OverlayApi {
 export interface OverlayState {
   active: boolean;
   paused: boolean;
+  approval: ApprovalRequest | null;
 }
 
 /** How long to wait for the overlay to confirm it is hidden before capturing anyway. */
@@ -32,7 +34,7 @@ export class OverlayManager {
 
   constructor(
     private readonly api: OverlayApi,
-    private readonly state: () => OverlayState,
+    private readonly state: (tabId: number) => OverlayState,
     private readonly log: (...args: unknown[]) => void = () => {},
   ) {}
 
@@ -51,7 +53,7 @@ export class OverlayManager {
     if (!this.controlled.delete(tabId)) return;
     const had = this.injected.has(tabId);
     this.injected.delete(tabId);
-    if (had) void this.api.send(tabId, this.stateMessage(false)).catch(() => {});
+    if (had) void this.api.send(tabId, this.stateMessage(tabId, false)).catch(() => {});
   }
 
   /** The tab closed. */
@@ -73,7 +75,7 @@ export class OverlayManager {
       done = this.api
         .inject(tabId)
         .then(async () => {
-          await this.api.send(tabId, this.stateMessage(true)).catch(() => {});
+          await this.api.send(tabId, this.stateMessage(tabId, true)).catch(() => {});
           return true;
         })
         .catch((err: unknown) => {
@@ -114,11 +116,11 @@ export class OverlayManager {
   /** Push the current state to every overlay. */
   broadcast(): void {
     for (const [tabId, injected] of this.injected) {
-      void injected.then((ok) => ok && this.api.send(tabId, this.stateMessage(true)).catch(() => {}));
+      void injected.then((ok) => ok && this.api.send(tabId, this.stateMessage(tabId, true)).catch(() => {}));
     }
   }
 
-  private stateMessage(controlled: boolean): OverlayStateMessage {
-    return { type: OVERLAY_STATE_MESSAGE_TYPE, controlled, ...this.state() };
+  private stateMessage(tabId: number, controlled: boolean): OverlayStateMessage {
+    return { type: OVERLAY_STATE_MESSAGE_TYPE, controlled, ...this.state(tabId) };
   }
 }

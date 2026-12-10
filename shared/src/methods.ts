@@ -22,6 +22,8 @@ export const Methods = {
   Find: "page.find",
   GetText: "page.getText",
   FormInput: "page.formInput",
+  Evaluate: "page.evaluate",
+  Dialog: "page.dialog",
 } as const;
 
 export interface TabInfo {
@@ -269,6 +271,118 @@ export interface FormInputResult {
   checked?: boolean;
 }
 
+// --- JavaScript and dialogs ------------------------------------------------------
+
+export const DEFAULT_JS_TIMEOUT_MS = 5_000;
+export const MAX_JS_TIMEOUT_MS = 30_000;
+
+export interface EvaluateParams {
+  tabId?: number;
+  /** Expression or statements; the last expression's value is returned. Top-level await works. */
+  code: string;
+  /** Wait for a returned promise (default true). */
+  awaitPromise?: boolean;
+  /** Default 5000, at most 30000. */
+  timeoutMs?: number;
+  /** Cut the JSON output at this many characters (default 20000). */
+  maxChars?: number;
+}
+
+export interface EvaluateResult {
+  tabId: number;
+  /** typeof the result ("undefined", "object", ...). */
+  type: string;
+  /** JSON of the value, or its description when it can't be serialised (DOM nodes, functions). */
+  output: string;
+  truncated: boolean;
+}
+
+export type DialogType = "alert" | "confirm" | "prompt" | "beforeunload";
+
+/** A JavaScript dialog open in a Hermes tab. */
+export interface DialogInfo {
+  tabId: number;
+  type: DialogType;
+  message: string;
+  url: string;
+  /** The prompt's default text. */
+  defaultPrompt?: string;
+}
+
+export interface DialogParams {
+  tabId?: number;
+  action: "accept" | "dismiss";
+  /** Text to enter in a prompt() before accepting. */
+  text?: string;
+}
+
+export interface DialogResult {
+  tabId: number;
+  action: "accept" | "dismiss";
+  handled: DialogInfo;
+}
+
+/**
+ * Result of an action that opened a dialog before it finished (the page is
+ * blocked until the dialog is handled). The action took effect up to that point.
+ */
+export interface InterruptedByDialogResult {
+  tabId: number;
+  dialog: DialogInfo;
+  note: string;
+}
+
+/** Extension -> MCP server events (Event.event). */
+export const Events = {
+  /** data: DialogInfo */
+  DialogOpened: "dialog.opened",
+  /** data: { tabId: number } */
+  DialogClosed: "dialog.closed",
+} as const;
+
+// --- Site approval -----------------------------------------------------------------
+
+/** How long an action waits for the user to answer the site approval prompt. */
+export const APPROVAL_TIMEOUT_MS = 60_000;
+
+export type ApprovalDecision = "once" | "always" | "deny";
+
+export interface ApprovalRequest {
+  id: string;
+  tabId: number;
+  /** originKey() of the page. */
+  origin: string;
+  /** The tool waiting, e.g. "click". */
+  action: string;
+}
+
+/** Service worker -> overlay: show (request) or clear (null) the approval prompt. */
+export const APPROVAL_PROMPT_MESSAGE_TYPE = "hermes:approval-prompt";
+
+export interface ApprovalPromptMessage {
+  type: typeof APPROVAL_PROMPT_MESSAGE_TYPE;
+  request: ApprovalRequest | null;
+}
+
+/** Overlay or popup -> service worker: the user's answer. */
+export const APPROVAL_DECISION_MESSAGE_TYPE = "hermes:approval-decision";
+
+export interface ApprovalDecisionMessage {
+  type: typeof APPROVAL_DECISION_MESSAGE_TYPE;
+  id: string;
+  decision: ApprovalDecision;
+}
+
+/** chrome.storage keys. */
+export const StorageKeys = {
+  /** local: Record<origin, "always"> */
+  ApprovedSites: "approvedSites",
+  /** session: Record<origin, "once" | "deny"> (cleared on Stop and when the browser closes) */
+  SessionDecisions: "sessionSiteDecisions",
+  /** local: string[] of blocklist rules; absent means DEFAULT_BLOCKLIST */
+  Blocklist: "blocklist",
+} as const;
+
 export const MAX_WAIT_MS = 10_000;
 
 /** Message the extension sends to the tab's content side on each pointer action. */
@@ -302,6 +416,8 @@ export interface OverlayStateMessage {
   /** A request is running or ran moments ago: show the viewport glow. */
   active: boolean;
   paused: boolean;
+  /** A site approval prompt to show in this tab's control bar. */
+  approval: ApprovalRequest | null;
 }
 
 /** Overlay or popup -> service worker. */
@@ -329,6 +445,8 @@ export interface ControlStatus {
   /** Requests currently running or waiting on a pause. */
   pending: number;
   tabs: ControlledTab[];
+  /** Site approval prompts waiting for the user. */
+  approvals: ApprovalRequest[];
 }
 
 export const DEFAULT_NAVIGATION_TIMEOUT_MS = 15_000;
