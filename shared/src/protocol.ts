@@ -51,7 +51,28 @@ export const ErrorCodes = {
   Internal: "internal_error",
   ExtensionDisconnected: "extension_disconnected",
   MessageTooLarge: "message_too_large",
+  InvalidParams: "invalid_params",
+  TabNotFound: "tab_not_found",
+  /** The tab exists but is outside the "Hermes" tab group. */
+  TabNotAllowed: "tab_not_allowed",
+  /** The MCP server gave up waiting for a response. */
+  Timeout: "timeout",
 } as const;
+
+/**
+ * An error a method handler throws on purpose. Its code reaches the caller
+ * as-is; any other exception becomes `internal_error`.
+ */
+export class MethodError extends Error {
+  constructor(
+    readonly code: string,
+    message: string,
+    readonly data?: unknown,
+  ) {
+    super(message);
+    this.name = "MethodError";
+  }
+}
 
 export interface PingResult {
   pong: true;

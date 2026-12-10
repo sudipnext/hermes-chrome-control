@@ -1,24 +1,13 @@
-import { chmodSync, lstatSync, mkdirSync, statSync, unlinkSync } from "node:fs";
+import { chmodSync, lstatSync, statSync, unlinkSync } from "node:fs";
 import { createConnection, type Server } from "node:net";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
-import { SOCKET_FILE_NAME } from "@hermes-chrome-control/shared";
+
+export { defaultSocketPath } from "@hermes-chrome-control/shared/socket-path";
 
 export class HostAlreadyRunningError extends Error {
   constructor(readonly socketPath: string) {
     super(`another native host is already listening on ${socketPath}`);
     this.name = "HostAlreadyRunningError";
   }
-}
-
-/** $HERMES_CHROME_CONTROL_SOCKET, else $XDG_RUNTIME_DIR/hermes-chrome-control.sock. */
-export function defaultSocketPath(env: NodeJS.ProcessEnv = process.env): string {
-  if (env.HERMES_CHROME_CONTROL_SOCKET) return env.HERMES_CHROME_CONTROL_SOCKET;
-  if (env.XDG_RUNTIME_DIR) return join(env.XDG_RUNTIME_DIR, SOCKET_FILE_NAME);
-  // No runtime dir (unusual on a desktop session): use a private dir in /tmp.
-  const dir = join(tmpdir(), `hermes-chrome-control-${process.getuid?.() ?? "user"}`);
-  mkdirSync(dir, { recursive: true, mode: 0o700 });
-  return join(dir, SOCKET_FILE_NAME);
 }
 
 function probe(path: string): Promise<"live" | "stale"> {

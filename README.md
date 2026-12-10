@@ -63,21 +63,52 @@ echo '{"id":1,"method":"ping"}' | nc -U -q1 "$XDG_RUNTIME_DIR/hermes-chrome-cont
 # {"id":1,"result":{"pong":true,"version":"0.1.0"}}
 ```
 
+### Hermes
+
+`install.sh` ends by printing the MCP server entry for `~/.hermes/config.yaml`; it
+never edits that file. `scripts/install.sh --print-config` prints just the snippet:
+
+```yaml
+mcp_servers:
+  chrome:
+    command: "/usr/bin/node"
+    args: ["/path/to/hermes-chrome-control/mcp-server/dist/main.js"]
+```
+
+Check it with `hermes mcp test chrome`, then start a new Hermes session (or `/reload mcp`).
+The server connects to the socket on the first tool call and reconnects after Chrome
+restarts. If the extension isn't running, tools fail with "Chrome extension not
+connected: open Chrome with the Hermes extension enabled".
+
+| Tool | What it does |
+| --- | --- |
+| `status` | Socket path, whether the extension answers, its version |
+| `tabs_list` | Tabs in the "Hermes" group: id, url, title, active |
+| `tab_create` | Opens a tab in the "Hermes" group (creating the group if needed), optionally at a URL, and waits for it to load |
+| `tab_close`, `tab_select` | Close or activate a Hermes tab |
+| `navigate` | Load a URL, or `back` / `forward` / `reload`, and wait for the load (with a timeout) |
+
+Tab tools refuse tabs outside the "Hermes" group (`tab_not_allowed`), and URLs other
+than http, https, file and data (data only through `tab_create`, because
+`chrome.tabs.update` ignores it).
+
 ## Development
 
 ```sh
-npm run build       # esbuild → extension/dist, native-host/dist
+npm run build       # esbuild → extension/dist, native-host/dist, mcp-server/dist
 npm run typecheck
-npm test            # build, unit tests, and the Chrome round-trip test
+npm test            # build, unit tests, and the Chrome integration tests
 npm run test:unit   # unit tests only
 ```
 
-The integration test (`test/integration/`) launches Chrome for Testing headless with
+The integration tests (`test/integration/`) launch Chrome for Testing headless with
 `--load-extension=extension/dist` and a throwaway profile under `.test-profiles/`,
-installs the host manifest into that profile, and sends `ping` over the socket. It
-uses `CHROME_PATH` (default: the Hermes-managed Chrome for Testing) and is skipped if
-that binary is missing. Branded Google Chrome ignores `--load-extension`, so use
-Chrome for Testing. It never touches your real browser profile.
+and install the host manifest into that profile. `ping.test.ts` talks to the socket
+directly; `mcp-tabs.test.ts` drives `tab_create` → `navigate` → `tabs_list` through
+the built MCP server with an MCP client. They use `CHROME_PATH` (default: the
+Hermes-managed Chrome for Testing) and are skipped if that binary is missing.
+Branded Google Chrome ignores `--load-extension`, so use Chrome for Testing. The tests
+never touch your real browser profile.
 
 ## Safety model
 
