@@ -122,7 +122,8 @@ describe("AMO submission plan (amo-submit.mjs --dry-run)", () => {
   it("fills the listing within AMO's limits", () => {
     const m = plan.metadata;
     expect(m.name).toBe(NAME);
-    expect(m.slug).toBe("browser-control-for-hermes-agent");
+    expect(m.slug).toBe("browser-control-hermes-agent");
+    expect(m.slug.length).toBeLessThanOrEqual(30);
     expect(m.summary.length).toBeGreaterThan(50);
     expect(m.summary.length).toBeLessThanOrEqual(250);
     expect(m.description).toContain("releases/latest/download/install.sh | bash");

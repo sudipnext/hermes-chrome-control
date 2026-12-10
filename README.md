@@ -456,7 +456,7 @@ and drop it on a Firefox window. Mozilla signs the add-on (unlisted, so it isn't
 addons.mozilla.org), and it updates itself from GitHub Releases.
 
 The add-on is also submitted to addons.mozilla.org as
-[Browser Control for Hermes Agent](https://addons.mozilla.org/firefox/addon/browser-control-for-hermes-agent/)
+[Browser Control for Hermes Agent](https://addons.mozilla.org/firefox/addon/browser-control-hermes-agent/)
 (public once Mozilla has reviewed it). That copy updates through AMO and its version has
 a 4th part (0.2.2.1 for release 0.2.2; `doctor` counts it as the same release); it has the same
 add-on ID, so install one or the other. Either way it needs the installer above for the
