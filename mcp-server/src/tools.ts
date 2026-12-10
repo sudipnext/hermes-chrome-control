@@ -104,12 +104,21 @@ export class DialogTracker {
   annotate(result: CallToolResult): CallToolResult {
     const open = this.list();
     if (open.length === 0) return result;
-    const lines = open.map(
-      (d) =>
-        `A JavaScript ${d.type} is open in tab ${d.tabId}: ${JSON.stringify(d.message)}` +
-        `${d.type === "prompt" ? ` (default text ${JSON.stringify(d.defaultPrompt ?? "")})` : ""}.`,
-    );
-    const note = `${lines.join("\n")}\nThe page is blocked until you accept or dismiss it with the dialog tool.`;
+    const prompt = (d: DialogInfo) => (d.type === "prompt" ? ` (default text ${JSON.stringify(d.defaultPrompt ?? "")})` : "");
+    const blocking = open.filter((d) => d.answered === undefined);
+    const answered = open.filter((d) => d.answered !== undefined);
+    const parts: string[] = [];
+    if (blocking.length > 0) {
+      const lines = blocking.map((d) => `A JavaScript ${d.type} is open in tab ${d.tabId}: ${JSON.stringify(d.message)}${prompt(d)}.`);
+      parts.push(`${lines.join("\n")}\nThe page is blocked until you accept or dismiss it with the dialog tool.`);
+    }
+    for (const d of answered) {
+      parts.push(
+        `A JavaScript ${d.type} opened in tab ${d.tabId}: ${JSON.stringify(d.message)}${prompt(d)}. Firefox didn't ` +
+          `block the page: it was ${d.answered}. Acknowledge it with the dialog tool (that also sets the answer for the next one).`,
+      );
+    }
+    const note = parts.join("\n");
     return { ...result, content: [...result.content, { type: "text", text: note }] };
   }
 }
@@ -168,7 +177,7 @@ export function registerTools(mcpServer: McpServer, context: ToolContext): void 
       description:
         "Check which browsers (Chrome, Firefox) have the Hermes extension connected. Returns connected, the " +
         "default browser and its extension version, socket path, inputMode (trusted in Chrome; synthetic in " +
-        "Firefox, where clicks and typing are not supported yet) and allowAllSites: true when the user turned on " +
+        "Firefox: DOM events with isTrusted=false, which some apps ignore) and allowAllSites: true when the user turned on " +
         "\"Allow all sites\", so actions never wait on a site approval prompt (blocked sites and password/card " +
         "fields are still refused; only the user can change it). `browsers` lists every browser.",
       inputSchema: {},
@@ -319,7 +328,9 @@ function registerScriptTools(server: McpServer, bridge: BrowserRouter, dialogs: 
     {
       description:
         "Accept or dismiss the JavaScript alert/confirm/prompt open in a Hermes tab (tool results mention open " +
-        "dialogs; the page is blocked until one is handled). For a prompt, text is entered before accepting.",
+        "dialogs; the page is blocked until one is handled). For a prompt, text is entered before accepting. " +
+        "Firefox: dialogs don't block and the page gets Cancel at once; call dialog before the step that opens " +
+        "one to set the answer for the next dialog in that tab.",
       inputSchema: {
         action: z.enum(["accept", "dismiss"]).describe("accept = OK, dismiss = Cancel"),
         text: z.string().optional().describe("Text to enter in a prompt() before accepting"),

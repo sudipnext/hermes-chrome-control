@@ -177,10 +177,16 @@ export interface PointerResult {
   y: number;
   /** The element ref acted on, when the call used one. */
   ref?: string;
+  /** "synthetic" in Firefox: the page saw isTrusted=false events. Absent in Chrome (trusted). */
+  inputMode?: "synthetic";
+  /** Something worth knowing about the target (Firefox: e.g. a canvas that may ignore synthetic events). */
+  note?: string;
 }
 
 export interface InputResult {
   tabId: number;
+  /** "synthetic" in Firefox: the page saw isTrusted=false events. Absent in Chrome (trusted). */
+  inputMode?: "synthetic";
 }
 
 // --- Page reading (accessibility tree) ----------------------------------------
@@ -269,6 +275,8 @@ export interface FormInputResult {
   /** The element's state afterwards: value, checked, or selected options. */
   value?: string | string[];
   checked?: boolean;
+  /** "synthetic" in Firefox. */
+  inputMode?: "synthetic";
 }
 
 // --- JavaScript and dialogs ------------------------------------------------------
@@ -307,6 +315,11 @@ export interface DialogInfo {
   url: string;
   /** The prompt's default text. */
   defaultPrompt?: string;
+  /**
+   * Firefox only: dialogs don't block the page there. The page already got
+   * this answer (dismissed unless the dialog tool set "accept" beforehand).
+   */
+  answered?: "accepted" | "dismissed";
 }
 
 export interface DialogParams {
@@ -319,7 +332,11 @@ export interface DialogParams {
 export interface DialogResult {
   tabId: number;
   action: "accept" | "dismiss";
-  handled: DialogInfo;
+  /** The dialog handled. Firefox: absent when none was open and the answer was set for the next one. */
+  handled?: DialogInfo;
+  /** Firefox: the answer is set for the next dialog in this tab. */
+  armed?: boolean;
+  note?: string;
 }
 
 /**
