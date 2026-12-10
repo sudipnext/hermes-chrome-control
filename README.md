@@ -37,3 +37,7 @@ pairing token.
 ## Status
 
 Work in progress — see the open pull requests.
+
+## License
+
+[MIT](LICENSE)
