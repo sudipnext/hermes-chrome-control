@@ -33,10 +33,10 @@ It downloads the latest release, checks it against the release's `SHA256SUMS`, a
 - links `~/.local/bin/hermes-chrome-control` (for `doctor`), prints the Chrome steps
   below, and opens `chrome://extensions`;
 - with Firefox, registers the host for it too and opens the signed add-on, so Firefox
-  asks "Add Hermes Control for Firefox?" (see [Install in Firefox](#install-in-firefox-1-click)).
+  asks "Add Browser Control for Hermes Agent?" (see [Install in Firefox](#install-in-firefox-1-click)).
 
 Running it again is safe. Options go after `bash -s --`, e.g.
-`curl -fsSL .../install.sh | bash -s -- --version v0.2.1 --yes`:
+`curl -fsSL .../install.sh | bash -s -- --version v0.2.2 --yes`:
 
 | Option | |
 | --- | --- |
@@ -308,6 +308,29 @@ npm run release     # build, then package dist-release/ (tarball, extension zip,
 npm run icons       # re-render extension/icons/*.png from the SVGs (headless Chrome + ImageMagick 7)
 ```
 
+**Publishing on addons.mozilla.org.** `release.yml` signs the self-hosted Firefox
+add-on (unlisted, with `update_url`) as version x.y.z for every release. AMO version
+numbers are unique across channels, so the AMO listing gets x.y.z.N (v0.2.2 is listed
+as 0.2.2.1), through a separate, manual workflow: after the release is out, run
+
+```sh
+gh workflow run amo-submit.yml --ref vX.Y.Z    # then: gh run watch
+# a resubmission of the same release (e.g. after a rejection) takes the next revision:
+gh workflow run amo-submit.yml --ref vX.Y.Z -f revision=2
+```
+
+It builds the listed variant (`npm run build:amo` → `extension/dist/firefox-amo/`: no
+`update_url`, which AMO rejects, no source maps, and version x.y.z.N with N from
+`AMO_LISTED_REVISION`, default 1), lints it (`npm run lint:amo`),
+uploads it on the listed channel with a `git archive` source zip and
+`docs/amo/reviewer-notes.md` as reviewer notes, and sets the listing from
+`docs/amo/listing.md`, `docs/amo/privacy-policy.md` and `docs/amo/screenshots/`
+(`scripts/amo-submit.mjs`; `npm run amo:submit -- --dry-run` shows what it would send).
+The version then waits for Mozilla's review; the job summary has its status, and lists any
+field AMO refused for you to fill in on the developer hub. Edit the listing in
+`docs/amo/`, not on the hub: the next submission overwrites it. `npm run amo:screenshots`
+re-takes the screenshots in a throwaway headless Firefox (needs network).
+
 **Icons.** `extension/icons/icon.svg` (32 px and up) and `icon-16.svg` (a simplified
 16 px drawing) are the sources; the rendered PNGs are committed, so the build only copies
 them. Besides the manifest icons, `npm run icons` writes the toolbar's state variants:
@@ -319,7 +342,7 @@ do:
 
 ```sh
 npm install && npm run release
-./install.sh --tarball dist-release/hermes-chrome-control-0.2.1.tar.gz
+./install.sh --tarball dist-release/hermes-chrome-control-0.2.2.tar.gz
 ```
 
 or point Chrome and Hermes straight at the checkout's `dist/` folders with
@@ -430,6 +453,13 @@ installer prints, or download the `.xpi` from the
 [latest release](https://github.com/sudipnext/hermes-chrome-control/releases/latest)
 and drop it on a Firefox window. Mozilla signs the add-on (unlisted, so it isn't on
 addons.mozilla.org), and it updates itself from GitHub Releases.
+
+The add-on is also submitted to addons.mozilla.org as
+[Browser Control for Hermes Agent](https://addons.mozilla.org/firefox/addon/browser-control-for-hermes-agent/)
+(public once Mozilla has reviewed it). That copy updates through AMO and its version has
+a 4th part (0.2.2.1 for release 0.2.2; `doctor` counts it as the same release); it has the same
+add-on ID, so install one or the other. Either way it needs the installer above for the
+native host.
 
 The unsigned build (`extension-firefox/` in the install directory, or
 `extension/dist/firefox` in a checkout) only loads temporarily: `about:debugging#/runtime/this-firefox`

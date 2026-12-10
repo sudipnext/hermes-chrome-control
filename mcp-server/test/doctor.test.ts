@@ -14,6 +14,7 @@ import {
   checkHostManifests,
   formatReport,
   runDoctor,
+  sameRelease,
   type DoctorOptions,
 } from "../src/doctor.js";
 
@@ -164,6 +165,25 @@ describe("checkConnection", () => {
     });
     expect(formatReport(checks)).toContain("⚠ extension: connected, version 0.1.0, but 0.1.3 is installed");
     expect((await checkConnection(options({ connect, installedVersion: "0.1.0" })))[1]).toMatchObject({ status: "ok" });
+  });
+
+  it("counts the addons.mozilla.org copy (x.y.z.N) as the installed release x.y.z", async () => {
+    expect(sameRelease("0.2.2.1", "0.2.2")).toBe(true);
+    expect(sameRelease("0.2.2.3", "0.2.2")).toBe(true);
+    expect(sameRelease("0.2.2", "0.2.2")).toBe(true);
+    expect(sameRelease("0.2.1.1", "0.2.2")).toBe(false);
+    expect(sameRelease("0.2.20", "0.2.2")).toBe(false);
+    const listed = fakeHost((req) => ({ id: req.id, result: { pong: true, version: "0.2.2.1" } }));
+    expect((await checkConnection(options({ connect: listed, installedVersion: "0.2.2" }), "firefox"))[1]).toEqual({
+      name: "extension",
+      status: "ok",
+      detail: "connected, version 0.2.2.1",
+    });
+    const older = fakeHost((req) => ({ id: req.id, result: { pong: true, version: "0.2.1.1" } }));
+    expect((await checkConnection(options({ connect: older, installedVersion: "0.2.2" }), "firefox"))[1]).toMatchObject({
+      status: "warn",
+      detail: "connected, version 0.2.1.1, but 0.2.2 is installed",
+    });
   });
 
   it("gives Firefox its own update hint, and still counts a stale extension as connected", async () => {

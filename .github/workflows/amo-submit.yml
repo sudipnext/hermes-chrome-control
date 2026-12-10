@@ -1,0 +1,58 @@
+name: AMO listed submission
+
+# Submits the Firefox add-on as a listed version on addons.mozilla.org and
+# updates its listing (docs/amo/): run it on a release tag after release.yml
+# has published it, e.g. `gh workflow run amo-submit.yml --ref v0.2.2`.
+# Mozilla reviews listed versions before signing them, so the job ends with
+# the version "awaiting review"; the job summary has its status and links.
+# release.yml keeps signing the self-hosted (unlisted) add-on for GitHub
+# installs as x.y.z. AMO version numbers are unique across channels, so the
+# listed version is x.y.z.N with N the `revision` input (default 1; raise it
+# to resubmit the same release after a rejection), e.g. 0.2.2.1.
+on:
+  workflow_dispatch:
+    inputs:
+      revision:
+        description: "Listed revision N: the AMO version is x.y.z.N"
+        required: false
+        default: "1"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: amo-submit
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      AMO_LISTED_REVISION: ${{ inputs.revision }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build the listed add-on and lint it
+        run: npm run lint:amo
+
+      - name: Submit to addons.mozilla.org
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: npm run amo:submit -- --no-build
+
+      - name: Keep the submitted files
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: amo-submission
+          path: dist-amo/
+          if-no-files-found: ignore

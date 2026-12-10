@@ -202,7 +202,7 @@ export async function checkConnections(opts: DoctorOptions): Promise<Check[]> {
       checks = checks.map((c) => ({
         ...c,
         name: `${c.name} (${label})`,
-        ...(c.fix ? { fix: c.fix.replace(/open Chrome.*$/, `open ${label} and check about:addons: Hermes Control for Firefox must be installed and enabled`) } : {}),
+        ...(c.fix ? { fix: c.fix.replace(/open Chrome.*$/, `open ${label} and check about:addons: Browser Control for Hermes Agent must be installed and enabled`) } : {}),
       }));
     }
     // Firefox not running is fine when Chrome is (and the other way round).
@@ -212,6 +212,16 @@ export async function checkConnections(opts: DoctorOptions): Promise<Check[]> {
     if (!anyUp && browser !== "chrome") return [];
     return checks;
   });
+}
+
+/**
+ * Whether two versions are the same release: the first three parts match.
+ * The addons.mozilla.org copy of release x.y.z is x.y.z.N (AMO version
+ * numbers are unique across channels, and x.y.z is the self-hosted add-on).
+ */
+export function sameRelease(a: string, b: string): boolean {
+  const release = (v: string) => v.split(".").slice(0, 3).join(".");
+  return release(a) === release(b);
 }
 
 /** The host listens only while the extension holds its native port, so a reachable socket means a connected extension. */
@@ -233,7 +243,7 @@ export async function checkConnection(opts: DoctorOptions, browser: BrowserName 
     const running = result?.version;
     // The browser keeps running the extension it loaded until it's reloaded,
     // so after an update the files on disk are newer than what's connected.
-    const stale = Boolean(running && opts.installedVersion && running !== opts.installedVersion);
+    const stale = Boolean(running && opts.installedVersion && !sameRelease(running, opts.installedVersion));
     return [
       { name: "socket", status: "ok", detail: opts.socketPath },
       stale
