@@ -1,0 +1,53 @@
+name: Release
+
+# Push a tag like v0.2.0 (matching the version in package.json) to publish a
+# GitHub Release with the tarball, the extension zip, install.sh,
+# uninstall.sh and SHA256SUMS. install.sh downloads from the latest release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Install Chrome for Testing
+        run: |
+          chrome="$(npx --yes @puppeteer/browsers install chrome@stable \
+            --path "$RUNNER_TEMP/browsers" --format '{{path}}' | tail -n 1)"
+          echo "Chrome for Testing: $chrome"
+          test -x "$chrome"
+          echo "CHROME_PATH=$chrome" >> "$GITHUB_ENV"
+
+      - run: npm test
+
+      # Fails if the tag doesn't match the package and manifest versions.
+      - name: Package
+        run: npm run release -- --no-build
+
+      - name: Publish the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          flags=()
+          # v1.2.0-rc.1 and the like are prereleases: releases/latest skips them.
+          if [[ "$GITHUB_REF_NAME" == *-* ]]; then flags+=(--prerelease); fi
+          gh release create "$GITHUB_REF_NAME" \
+            --verify-tag \
+            --title "$GITHUB_REF_NAME" \
+            --generate-notes \
+            "${flags[@]}" \
+            dist-release/*
