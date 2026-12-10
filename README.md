@@ -145,6 +145,9 @@ for each failure:
 - **A tool returns `page_unresponsive`.** The page's renderer doesn't answer: either a
   navigation never committed (the extension already tried stopping it), or a script is
   stuck. Reload the tab or navigate elsewhere.
+- **`screenshot` returns `tab_hidden`.** The tab is in the background or its window is
+  minimized or behind other windows, so Chrome isn't drawing it. Bring it to the
+  front; Hermes won't switch tabs or raise the window by itself.
 
 ## Architecture
 
@@ -275,6 +278,14 @@ first use and detached when it leaves the group. Coordinates are pixels of the t
 latest full screenshot; the extension maps them to CSS pixels (devicePixelRatio and
 downscale). If the user clicks Cancel on Chrome's debugging banner, the next call
 fails with `debugger_canceled` rather than silently reattaching.
+
+Screenshots never resize, activate or focus the tab: the extension captures the
+viewport as Chrome draws it (no CDP `clip`, which would make Chrome resize the page's
+view during the capture) and crops and downscales it itself. The only size change
+you'll see is Chrome's own "started debugging this browser" bar, shown while the
+debugger is attached (Cancel detaches). A tab that isn't showing (background tab,
+minimized or covered window) fails with `tab_hidden` instead of being brought to the
+front; `read_page` and `get_text` still work there.
 
 `read_page` builds its tree from `Accessibility.getFullAXTree` for the main frame and
 every same-process iframe (cross-origin iframes are marked "not expanded"), measures
