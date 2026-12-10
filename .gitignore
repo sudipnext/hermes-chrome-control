@@ -3,4 +3,6 @@ dist/
 *.log
 .env
 *.pem
+.keys/
 .worktrees/
+.test-profiles/

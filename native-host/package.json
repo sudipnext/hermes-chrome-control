@@ -1,0 +1,16 @@
+{
+  "name": "@hermes-chrome-control/native-host",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "hermes-chrome-control-host": "dist/main.js"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@hermes-chrome-control/shared": "*"
+  }
+}
