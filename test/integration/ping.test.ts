@@ -27,7 +27,10 @@ describe.skipIf(!chromeAvailable)("extension ⇄ native host round trip", () => 
   it("answers ping through the socket", async () => {
     await browser.waitForSocket();
     const response = await socketRequest(browser.socketPath, { id: "ping-1", method: "ping" });
-    expect(response).toEqual({ id: "ping-1", result: { pong: true, version: manifest.version, allowAllSites: false } });
+    expect(response).toEqual({
+      id: "ping-1",
+      result: { pong: true, version: manifest.version, allowAllSites: false, browser: "chrome", inputMode: "trusted" },
+    });
   });
 
   it("answers unknown methods with method_not_found", async () => {
