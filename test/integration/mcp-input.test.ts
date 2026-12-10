@@ -30,6 +30,8 @@ const PAGE = `<!doctype html>
 <div id="drag"></div>
 <script>
   window.state = { clicks: 0, dblclicks: 0, contextmenus: 0, submitted: null, keys: [], drag: null };
+  window.view = { width: innerWidth, height: innerHeight, resizes: 0 };
+  addEventListener("resize", () => view.resizes++);
   btn.addEventListener("click", () => state.clicks++);
   btn.addEventListener("dblclick", () => state.dblclicks++);
   btn.addEventListener("contextmenu", (e) => { e.preventDefault(); state.contextmenus++; });
@@ -167,6 +169,20 @@ describe.skipIf(!chromeAvailable)("screenshots and input against Chrome", () => 
     expect(meta.scale).toBeLessThan(2);
   });
 
+  it("never resizes the page while capturing", async () => {
+    // The debugging banner settles the viewport after attaching; start counting now.
+    await page("view.resizes = 0; view.width = innerWidth; view.height = innerHeight");
+    await screenshot({ tabId });
+    await screenshot({ tabId, format: "png", region: { x: 10, y: 10, width: 300, height: 200 } });
+    await screenshot({ tabId, format: "png" });
+    await sleep(200);
+    const now = await page<{ width: number; height: number; resizes: number; w: number; h: number }>(
+      "({ ...view, w: innerWidth, h: innerHeight })",
+    );
+    expect(now.resizes).toBe(0);
+    expect({ w: now.w, h: now.h }).toEqual({ w: now.width, h: now.height });
+  });
+
   it("clicks, double-clicks and right-clicks the button", async () => {
     const at = await centre("#btn");
     const clicked = await call("click", { ...at });
@@ -252,5 +268,18 @@ describe.skipIf(!chromeAvailable)("screenshots and input against Chrome", () => 
     const started = Date.now();
     expect(await call("wait", { ms: 200 })).toEqual({ waited: 200 });
     expect(Date.now() - started).toBeGreaterThanOrEqual(190);
+  });
+
+  it("refuses to screenshot a background tab instead of activating it", async () => {
+    const other = (await call("tab_create", { url: `${pageUrl}?background` })).tab.id;
+    const started = Date.now();
+    const result = await callRaw("screenshot", { tabId });
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toMatch(/tab_hidden/);
+    expect(Date.now() - started).toBeLessThan(5_000);
+    // The new tab stays in front.
+    const tabs = (await call("tabs_list")).tabs as { id: number; active: boolean }[];
+    expect(tabs.find((t) => t.id === other)?.active).toBe(true);
+    expect(tabs.find((t) => t.id === tabId)?.active).toBe(false);
   });
 });
