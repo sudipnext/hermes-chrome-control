@@ -22,12 +22,14 @@ function setup(timeoutMs = 1_000) {
   const session = new MemoryStorage();
   let changes = 0;
   const prompted: number[] = [];
-  const guard = new SiteGuard({
+  const settled: Array<[number, boolean, number]> = [];
+  const guard: SiteGuard = new SiteGuard({
     local,
     session,
     timeoutMs,
     onChange: () => changes++,
     showPrompt: (tabId) => prompted.push(tabId),
+    onSettled: (tabId, approved) => settled.push([tabId, approved, guard.pending().length]),
   });
   const urls = new Map<number, string>([[1, "https://example.com/page"]]);
   const tabs = {
@@ -62,7 +64,7 @@ function setup(timeoutMs = 1_000) {
   ]);
   const gated = gateHandlers(raw, guard, tabs);
   const run = async (method: string, params?: unknown): Promise<unknown> => gated.get(method)!(params);
-  return { guard, local, session, urls, calls, run, raw, gated, tabs, prompted, changes: () => changes };
+  return { guard, local, session, urls, calls, run, raw, gated, tabs, prompted, settled, changes: () => changes };
 }
 
 const tick = () => new Promise((r) => setTimeout(r, 0));
@@ -116,6 +118,29 @@ describe("SiteGuard", () => {
     await expect(t.run(Methods.Click, {})).rejects.toMatchObject({ code: ErrorCodes.SiteDenied });
     expect(t.guard.pending()).toEqual([]);
     expect(t.calls).toEqual([]);
+  });
+
+  it("reports each prompt as it settles, approved or refused, after it left pending", async () => {
+    const t = setup(20);
+    const allowed = t.run(Methods.Click, {});
+    await tick();
+    await t.guard.decide(t.guard.pending()[0]!.id, "once");
+    await allowed;
+    t.urls.set(2, "https://other.example/");
+    const denied = t.run(Methods.Click, { tabId: 2 }).catch((e: unknown) => e);
+    await tick();
+    await t.guard.decide(t.guard.pending()[0]!.id, "deny");
+    expect(await denied).toMatchObject({ code: ErrorCodes.SiteDenied });
+    t.urls.set(3, "https://slow.example/");
+    expect(await t.run(Methods.Click, { tabId: 3 }).catch((e: unknown) => e)).toMatchObject({
+      code: ErrorCodes.ApprovalTimeout,
+    });
+    // [tabId, approved, prompts still pending when it was reported]
+    expect(t.settled).toEqual([
+      [1, true, 0],
+      [2, false, 0],
+      [3, false, 0],
+    ]);
   });
 
   it("times out with an error about waiting for user approval", async () => {
