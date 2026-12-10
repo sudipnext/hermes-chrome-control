@@ -149,6 +149,16 @@ function expectInstalled(box: Sandbox, browserDirs: string[]): void {
   expect(readlinkSync(join(home, ".local/bin/hermes-chrome-control"))).toBe(join(root, "bin/hermes-chrome-control"));
 }
 
+describe("install.sh source", () => {
+  // Under set -o pipefail, `producer | head -n 1` fails with 141 whenever head
+  // exits before the producer's last write(2): a race that broke the v0.1.2
+  // release run. sed -n 1p reads to EOF instead.
+  it.each(["install.sh", "uninstall.sh"])("%s pipes nothing into head -n", (file) => {
+    const lines = readFileSync(join(repoRoot, file), "utf8").split("\n");
+    expect(lines.filter((l) => /\|\s*head\s+-n/.test(l) && !l.trimStart().startsWith("#"))).toEqual([]);
+  });
+});
+
 describe("install.sh from a local tarball", () => {
   it("installs, is idempotent, and uninstall.sh removes it", () => {
     const box = sandbox();
