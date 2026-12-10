@@ -182,6 +182,24 @@ describe("SiteGuard", () => {
     expect(t.calls).toEqual(["dialog", "dialog"]);
   });
 
+  it("reports a dialog the action opened after it returned", async () => {
+    const t = setup();
+    await t.session.set({ [StorageKeys.SessionDecisions]: { "https://example.com": "once" } });
+    const dialog = { tabId: 1, type: "confirm" as const, message: "Sure?", url: "https://example.com/" };
+    const gated = gateHandlers(t.raw, t.guard, t.tabs, {
+      afterAction: async () => {
+        throw new DialogInterrupt(dialog);
+      },
+    });
+    await expect(gated.get(Methods.Click)!({ x: 1 })).resolves.toMatchObject({ ran: "click", tabId: 1, dialog });
+    const quiet = gateHandlers(t.raw, t.guard, t.tabs, {
+      afterAction: async () => {
+        throw new Error("probe failed");
+      },
+    });
+    await expect(quiet.get(Methods.Click)!({})).resolves.toEqual({ ran: "click", params: {} });
+  });
+
   it("turns a dialog opened by an action into a result that names it", async () => {
     const t = setup();
     await t.session.set({ [StorageKeys.SessionDecisions]: { "https://example.com": "once" } });

@@ -258,6 +258,25 @@ export interface GateTabs {
   resolveTab(tabId: unknown): Promise<{ id?: number; url?: string; pendingUrl?: string }>;
 }
 
+export interface GateOptions {
+  /**
+   * Called after an action succeeds: a page round trip that throws
+   * DialogInterrupt if the action opened a dialog (its handler ran alert(),
+   * say), so the result can say so.
+   */
+  afterAction?: (tabId: number) => Promise<void>;
+}
+
+function interruptedResult(err: DialogInterrupt, done?: unknown): InterruptedByDialogResult {
+  const base = done && typeof done === "object" ? (done as object) : {};
+  return {
+    ...base,
+    tabId: err.dialog.tabId,
+    dialog: err.dialog,
+    note: `${err.message.replace(/ in tab \d+/, "")}; the page is blocked until then`,
+  };
+}
+
 const tabUrl = (tab: { url?: string; pendingUrl?: string }) => tab.url || tab.pendingUrl || "";
 
 /** Approval is for the page as it was; if it navigated meanwhile, ask again (a few times at most). */
@@ -272,6 +291,7 @@ export function gateHandlers(
   handlers: Map<string, Handler>,
   guard: SiteGuard,
   tabs: GateTabs,
+  options: GateOptions = {},
 ): Map<string, Handler> {
   const gated = new Map<string, Handler>();
   for (const [method, handler] of handlers) {
@@ -310,20 +330,21 @@ export function gateHandlers(
           await guard.assertAllowed(now);
           url = now;
         }
+        let result: unknown;
         try {
-          return await handler(params);
+          result = await handler(params);
         } catch (err) {
           // The action opened a dialog: it happened, and the page now waits on the dialog.
-          if (err instanceof DialogInterrupt) {
-            const result: InterruptedByDialogResult = {
-              tabId: err.dialog.tabId,
-              dialog: err.dialog,
-              note: `${err.message.replace(/ in tab \d+/, "")}; the page is blocked until then`,
-            };
-            return result;
-          }
+          if (err instanceof DialogInterrupt) return interruptedResult(err);
           throw err;
         }
+        try {
+          await options.afterAction?.(tab.id!);
+        } catch (err) {
+          if (err instanceof DialogInterrupt) return interruptedResult(err, result);
+          // The action itself succeeded; a failed probe doesn't change that.
+        }
+        return result;
       }
       return handler(params);
     });

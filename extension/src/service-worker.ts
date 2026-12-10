@@ -12,7 +12,7 @@ import {
   type Event as ProtocolEvent,
 } from "@hermes-chrome-control/shared";
 import { AgentControl, STOPPED_MESSAGE } from "./control.js";
-import { DebuggerSessions, type DebuggerApi } from "./debugger.js";
+import { DebuggerSessions, DialogInterrupt, type DebuggerApi } from "./debugger.js";
 import { createHandlers, dispatch } from "./handlers.js";
 import { InputController } from "./input.js";
 import { NativeConnection } from "./native-connection.js";
@@ -156,6 +156,13 @@ const handlers = gateHandlers(
   }),
   guard,
   tabs,
+  {
+    afterAction: async (tabId) => {
+      const open = sessions.dialog(tabId);
+      if (open) throw new DialogInterrupt(open);
+      if (sessions.isAttached(tabId)) await sessions.send(tabId, "Runtime.evaluate", { expression: "0" });
+    },
+  },
 );
 
 let connected = false;

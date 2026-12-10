@@ -16,11 +16,13 @@ import { HANDLE_DIALOG_METHOD, type DebuggerSessions } from "./debugger.js";
 import type { TabResolver } from "./input.js";
 
 const MAX_CODE_LENGTH = 100_000;
+const OBJECT_GROUP = "hermes-js";
 
 interface RemoteObject {
   type: string;
   subtype?: string;
   value?: unknown;
+  objectId?: string;
   unserializableValue?: string;
   description?: string;
 }
@@ -87,21 +89,10 @@ export class PageScripts {
     });
     let response: EvaluateResponse;
     try {
-      response = await Promise.race([
-        this.sessions.send<EvaluateResponse>(tabId, "Runtime.evaluate", {
-          expression: p.code,
-          returnByValue: true,
-          awaitPromise,
-          // Top-level await and re-declaring let/const across calls.
-          replMode: true,
-          // Ends synchronous runaway code (loops); the race above covers promises.
-          timeout: timeoutMs,
-          userGesture: true,
-        }),
-        timedOut,
-      ]);
+      response = await Promise.race([this.run(tabId, p.code, awaitPromise, timeoutMs), timedOut]);
     } finally {
       clearTimeout(timer);
+      void this.sessions.send(tabId, "Runtime.releaseObjectGroup", { objectGroup: OBJECT_GROUP }).catch(() => {});
     }
     if (response.exceptionDetails) {
       const ex = response.exceptionDetails;
@@ -116,6 +107,47 @@ export class PageScripts {
       output: truncated ? `${output.slice(0, maxChars)}… (truncated at ${maxChars} of ${output.length} chars)` : output,
       truncated,
     };
+  }
+
+  /**
+   * Evaluate in REPL mode (top-level await, let/const redeclaration), which
+   * hands back a returned promise unawaited; await it here, then fetch the
+   * value as JSON.
+   */
+  private async run(tabId: number, code: string, awaitPromise: boolean, timeoutMs: number): Promise<EvaluateResponse> {
+    let response = await this.sessions.send<EvaluateResponse>(tabId, "Runtime.evaluate", {
+      expression: code,
+      objectGroup: OBJECT_GROUP,
+      replMode: true,
+      awaitPromise: true,
+      // Ends synchronous runaway code (loops); the caller's race covers promises.
+      timeout: timeoutMs,
+      userGesture: true,
+    });
+    if (response.exceptionDetails) return response;
+    let result = response.result;
+    if (awaitPromise && result.subtype === "promise" && result.objectId) {
+      response = await this.sessions.send<EvaluateResponse>(tabId, "Runtime.awaitPromise", {
+        promiseObjectId: result.objectId,
+      });
+      if (response.exceptionDetails) return response;
+      result = response.result;
+    }
+    if (!result.objectId || result.type === "function" || result.subtype === "node" || result.subtype === "error") {
+      return { result };
+    }
+    try {
+      const byValue = await this.sessions.send<EvaluateResponse>(tabId, "Runtime.callFunctionOn", {
+        objectId: result.objectId,
+        functionDeclaration: "function () { return this; }",
+        returnByValue: true,
+      });
+      if (!byValue.exceptionDetails) return { result: { ...byValue.result, type: result.type } };
+    } catch (err) {
+      // Not serialisable (cycles, too deep): fall back to the description.
+      if (!(err instanceof MethodError) || err.code !== ErrorCodes.Internal) throw err;
+    }
+    return { result: { type: result.type, subtype: result.subtype, description: result.description } };
   }
 
   async dialog(params: unknown): Promise<DialogResult> {
