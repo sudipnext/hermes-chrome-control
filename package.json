@@ -16,6 +16,7 @@
     "test": "npm run build && vitest run",
     "test:unit": "vitest run --project unit",
     "e2e": "npm run build && vitest run --config vitest.e2e.config.ts",
+    "e2e:firefox": "npm run build && vitest run --config vitest.e2e.config.ts e2e/presenton-firefox.test.ts",
     "release": "node scripts/release.mjs",
     "icons": "node scripts/icons.mjs"
   },
