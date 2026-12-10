@@ -58,3 +58,23 @@ jobs:
             --generate-notes \
             "${flags[@]}" \
             dist-release/*
+
+      # Firefox only offers to install an .xpi served as
+      # application/x-xpinstall, and GitHub serves assets with the content
+      # type they were uploaded with. Fix it if gh guessed something else.
+      - name: Check the Firefox add-on's content type
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          for xpi in dist-release/*.xpi; do
+            name="$(basename "$xpi")"
+            read -r id type < <(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" \
+              --jq ".assets[] | select(.name == \"$name\") | \"\(.id) \(.content_type)\"")
+            echo "$name: $type"
+            [[ "$type" == "application/x-xpinstall" ]] && continue
+            release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq .id)"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id"
+            gh api -X POST -H "Content-Type: application/x-xpinstall" --input "$xpi" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$release_id/assets?name=$name" --jq .content_type
+          done

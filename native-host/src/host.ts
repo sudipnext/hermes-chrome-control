@@ -19,7 +19,7 @@ import { listenUnixSocket, type ListeningSocket } from "./socket.js";
 
 export interface HostOptions {
   socketPath: string;
-  /** More sockets answering like socketPath (the pre-0.1.4 Chrome path). */
+  /** More sockets answering like socketPath (the pre-0.2.0 Chrome path). */
   aliasPaths?: string[];
   /** Native messaging input from Chrome (process.stdin). */
   input: Readable;

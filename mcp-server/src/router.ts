@@ -37,7 +37,7 @@ export class BrowserRouter {
     const connect = options.connect ?? ((path: string) => connectUnixSocket(path));
     for (const socket of options.sockets) {
       this.paths.set(socket.browser, socket.path);
-      // The Chrome host before 0.1.4 listens only on the old path.
+      // The Chrome host before 0.2.0 listens only on the old path.
       const connector: Connector = socket.fallback
         ? async (path) => {
             try {

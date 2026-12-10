@@ -91,7 +91,7 @@ function explicitSockets(env: NodeJS.ProcessEnv): Partial<Record<BrowserName, st
     const path = env[socketEnvName(browser)];
     if (path) out[browser] = path;
   }
-  // The pre-0.1.4 variable names the Chrome socket.
+  // The pre-0.2.0 variable names the Chrome socket.
   if (!out.chrome && env.HERMES_CHROME_CONTROL_SOCKET) out.chrome = env.HERMES_CHROME_CONTROL_SOCKET;
   return Object.keys(out).length > 0 ? out : undefined;
 }
@@ -99,7 +99,7 @@ function explicitSockets(env: NodeJS.ProcessEnv): Partial<Record<BrowserName, st
 export interface BrowserSockets {
   /** Where the native host for this browser listens. */
   path: string;
-  /** Extra paths the host also answers on (the pre-0.1.4 Chrome socket). */
+  /** Extra paths the host also answers on (the pre-0.2.0 Chrome socket). */
   aliases: string[];
 }
 
