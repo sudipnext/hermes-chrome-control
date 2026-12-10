@@ -268,6 +268,18 @@ export class TabController {
     return { tabs: (await this.hermesTabs()).map(toInfo) };
   }
 
+  /**
+   * The tab a tab-targeted method acts on: the given one if it is in the
+   * Hermes group (throws otherwise), or the default Hermes tab.
+   */
+  async resolveTab(tabId: unknown): Promise<ChromeTab> {
+    return tabId === undefined ? this.defaultTab() : this.hermesTab(requireTabId({ tabId }));
+  }
+
+  async isHermesGroup(groupId: number): Promise<boolean> {
+    return (await this.hermesGroups()).some((g) => g.id === groupId);
+  }
+
   create(params: unknown): Promise<TabCreateResult> {
     const run = this.createQueue.then(() => this.createNow(params as TabCreateParams | undefined));
     this.createQueue = run.catch(() => {});
@@ -328,7 +340,7 @@ export class TabController {
     return toInfo(await this.api.tabs.get(tabId));
   }
 
-  /** The tab to use when navigate gets no tabId: the active Hermes tab, or the only one. */
+  /** The tab to use when a method gets no tabId: the active Hermes tab, or the only one. */
   private async defaultTab(): Promise<ChromeTab> {
     const tabs = await this.hermesTabs();
     const active = tabs.filter((t) => t.active);
@@ -383,7 +395,7 @@ export class TabController {
       // chrome.tabs.update silently ignores data: URLs.
       throw new MethodError(ErrorCodes.InvalidParams, "Chrome only opens data: URLs in a new tab; use tab_create");
     }
-    const tab = p.tabId === undefined ? await this.defaultTab() : await this.hermesTab(requireTabId(p));
+    const tab = await this.resolveTab(p.tabId);
     const tabId = tab.id!;
     const timeoutMs = clampTimeout(p.timeoutMs);
 

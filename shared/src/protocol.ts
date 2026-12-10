@@ -55,6 +55,10 @@ export const ErrorCodes = {
   TabNotFound: "tab_not_found",
   /** The tab exists but is outside the "Hermes" tab group. */
   TabNotAllowed: "tab_not_allowed",
+  /** The user dismissed Chrome's "started debugging this browser" banner. */
+  DebuggerCanceled: "debugger_canceled",
+  /** chrome.debugger could not attach (DevTools open, another debugger, chrome:// page). */
+  DebuggerUnavailable: "debugger_unavailable",
   /** The MCP server gave up waiting for a response. */
   Timeout: "timeout",
 } as const;

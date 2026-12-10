@@ -8,6 +8,7 @@ import {
   type Request,
   type Response,
 } from "@hermes-chrome-control/shared";
+import type { InputController } from "./input.js";
 import type { TabController } from "./tabs.js";
 
 export type Handler = (params: unknown) => unknown | Promise<unknown>;
@@ -16,6 +17,7 @@ export interface HandlerContext {
   version: string;
   /** Omitted in tests that only exercise ping and dispatch. */
   tabs?: TabController;
+  input?: InputController;
 }
 
 export function createHandlers(context: HandlerContext): Map<string, Handler> {
@@ -29,6 +31,16 @@ export function createHandlers(context: HandlerContext): Map<string, Handler> {
     handlers.set(Methods.TabClose, (p) => tabs.close(p));
     handlers.set(Methods.TabSelect, (p) => tabs.select(p));
     handlers.set(Methods.Navigate, (p) => tabs.navigate(p));
+  }
+  const input = context.input;
+  if (input) {
+    handlers.set(Methods.Screenshot, (p) => input.screenshot(p));
+    handlers.set(Methods.Click, (p) => input.click(p));
+    handlers.set(Methods.MouseMove, (p) => input.mouseMove(p));
+    handlers.set(Methods.Drag, (p) => input.drag(p));
+    handlers.set(Methods.Scroll, (p) => input.scroll(p));
+    handlers.set(Methods.Type, (p) => input.type(p));
+    handlers.set(Methods.Key, (p) => input.key(p));
   }
   return handlers;
 }

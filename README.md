@@ -87,10 +87,20 @@ connected: open Chrome with the Hermes extension enabled".
 | `tab_create` | Opens a tab in the "Hermes" group (creating the group if needed), optionally at a URL, and waits for it to load |
 | `tab_close`, `tab_select` | Close or activate a Hermes tab |
 | `navigate` | Load a URL, or `back` / `forward` / `reload`, and wait for the load (with a timeout) |
+| `screenshot` | JPEG/PNG of the viewport, long side <= 1568 px, as image content plus width, height, scale, CSS viewport and devicePixelRatio; `region` returns a zoomed crop |
+| `click`, `mouse_move`, `drag`, `scroll` | Mouse input at screenshot coordinates (button, double/triple click, modifiers; wheel deltas) |
+| `type`, `key` | Insert text; press combos like `Enter`, `ctrl+a`, `shift+Tab` |
+| `wait` | Sleep up to 10 s |
 
 Tab tools refuse tabs outside the "Hermes" group (`tab_not_allowed`), and URLs other
 than http, https, file and data (data only through `tab_create`, because
 `chrome.tabs.update` ignores it).
+
+Input and screenshots go through `chrome.debugger` (CDP 1.3), attached to a tab on
+first use and detached when it leaves the group. Coordinates are pixels of the tab's
+latest full screenshot; the extension maps them to CSS pixels (devicePixelRatio and
+downscale). If the user clicks Cancel on Chrome's debugging banner, the next call
+fails with `debugger_canceled` rather than silently reattaching.
 
 ## Development
 
@@ -105,7 +115,9 @@ The integration tests (`test/integration/`) launch Chrome for Testing headless w
 `--load-extension=extension/dist` and a throwaway profile under `.test-profiles/`,
 and install the host manifest into that profile. `ping.test.ts` talks to the socket
 directly; `mcp-tabs.test.ts` drives `tab_create` → `navigate` → `tabs_list` through
-the built MCP server with an MCP client. They use `CHROME_PATH` (default: the
+the built MCP server with an MCP client; `mcp-input.test.ts` takes screenshots, clicks,
+types, scrolls and drags on a local page at devicePixelRatio 2 and checks the page
+over a `--remote-debugging-port` DevTools connection. They use `CHROME_PATH` (default: the
 Hermes-managed Chrome for Testing) and are skipped if that binary is missing.
 Branded Google Chrome ignores `--load-extension`, so use Chrome for Testing. The tests
 never touch your real browser profile.

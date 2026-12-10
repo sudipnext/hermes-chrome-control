@@ -1,13 +1,60 @@
 import { NATIVE_HOST_NAME } from "@hermes-chrome-control/shared";
+import { DebuggerSessions, type DebuggerApi } from "./debugger.js";
 import { createHandlers, dispatch } from "./handlers.js";
+import { InputController } from "./input.js";
 import { NativeConnection } from "./native-connection.js";
 import { TabController } from "./tabs.js";
 
 const log = (...args: unknown[]) => console.log("[hermes]", ...args);
 
+const tabs = new TabController(chrome);
+
+const sessions = new DebuggerSessions(chrome.debugger as unknown as DebuggerApi, {
+  log,
+  onDetached: (tabId, reason) => {
+    input.forget(tabId);
+    if (reason === "canceled_by_user") log(`debugging of tab ${tabId} canceled by the user`);
+  },
+});
+const input = new InputController(tabs, sessions, {
+  // The overlay content script (if present) draws the pointer; without one
+  // there is no receiver and the message is dropped.
+  notifyPointer: (tabId, message) => {
+    chrome.tabs.sendMessage(tabId, message).catch(() => {});
+  },
+});
+
+// Detach when a tab leaves the Hermes group; forget closed tabs (Chrome
+// detaches those itself).
+chrome.tabs.onUpdated.addListener((tabId, change) => {
+  if (change.groupId === undefined || !sessions.isAttached(tabId)) return;
+  void tabs.isHermesGroup(change.groupId).then((inGroup) => {
+    if (inGroup) return;
+    input.forget(tabId);
+    return sessions.detach(tabId);
+  });
+});
+chrome.tabs.onRemoved.addListener((tabId) => {
+  sessions.forget(tabId);
+  input.forget(tabId);
+});
+// Renaming or removing the group itself also takes its tabs out of Hermes control.
+chrome.tabGroups.onUpdated.addListener((group) => {
+  void (async () => {
+    if (await tabs.isHermesGroup(group.id)) return;
+    for (const tab of await chrome.tabs.query({ groupId: group.id })) {
+      if (tab.id !== undefined && sessions.isAttached(tab.id)) {
+        input.forget(tab.id);
+        await sessions.detach(tab.id);
+      }
+    }
+  })();
+});
+
 const handlers = createHandlers({
   version: chrome.runtime.getManifest().version,
-  tabs: new TabController(chrome),
+  tabs,
+  input,
 });
 
 const connection = new NativeConnection({

@@ -50,7 +50,7 @@ export class TestBrowser {
     return runInstall(["--no-build", "--user-data-dir", this.profileDir]);
   }
 
-  launch(): void {
+  launch(extraArgs: string[] = []): void {
     this.chrome = spawn(
       chromePath,
       [
@@ -63,6 +63,7 @@ export class TestBrowser {
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-gpu",
+        ...extraArgs,
         "about:blank",
       ],
       {

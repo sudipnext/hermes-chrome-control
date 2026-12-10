@@ -1,0 +1,339 @@
+// Screenshots and input over CDP. Every method resolves its tab through the
+// TabController (Hermes group only), then talks to it via DebuggerSessions.
+import {
+  ErrorCodes,
+  KeyParseError,
+  MAX_SCREENSHOT_SIDE,
+  MethodError,
+  POINTER_MESSAGE_TYPE,
+  comboToKeyEvents,
+  imageScale,
+  imageSize,
+  parseKeySequence,
+  parseModifiers,
+  planScreenshot,
+  regionScale,
+  screenshotRectToCss,
+  screenshotToCss,
+  type ClickParams,
+  type DragParams,
+  type ImageFormat,
+  type InputResult,
+  type KeyParams,
+  type MouseButton,
+  type PointParams,
+  type PointerAction,
+  type PointerMessage,
+  type PointerResult,
+  type Rect,
+  type ScreenGeometry,
+  type ScreenshotParams,
+  type ScreenshotResult,
+  type ScrollParams,
+  type TypeParams,
+} from "@hermes-chrome-control/shared";
+import type { DebuggerSessions } from "./debugger.js";
+import { imageDimensions } from "./image-size.js";
+
+export interface TabResolver {
+  resolveTab(tabId: unknown): Promise<{ id?: number }>;
+}
+
+export interface InputControllerOptions {
+  /** Delivers pointer events to the tab's content side (the overlay). */
+  notifyPointer?: (tabId: number, message: PointerMessage) => void;
+  /** Long-side limit for screenshots (default 1568). */
+  maxScreenshotSide?: number;
+}
+
+interface LayoutMetrics {
+  cssVisualViewport: { pageX: number; pageY: number; clientWidth: number; clientHeight: number };
+}
+
+const BUTTON_BITS: Record<MouseButton, number> = { left: 1, right: 2, middle: 4 };
+const DEFAULT_DRAG_STEPS = 10;
+const MAX_DRAG_STEPS = 100;
+const MAX_TEXT_LENGTH = 100_000;
+/**
+ * Attaching shows Chrome's "started debugging this browser" banner, which
+ * resizes the viewport a moment later. Screenshots taken this soon after
+ * attaching wait for the viewport size to settle first.
+ */
+const SETTLE_AFTER_ATTACH_MS = 500;
+
+function invalid(message: string): MethodError {
+  return new MethodError(ErrorCodes.InvalidParams, message);
+}
+
+function finite(value: unknown, name: string): number {
+  if (typeof value !== "number" || !Number.isFinite(value)) throw invalid(`${name} must be a number`);
+  return value;
+}
+
+export class InputController {
+  /** Geometry of the last full screenshot per tab: the frame agent coordinates refer to. */
+  private readonly geometry = new Map<number, ScreenGeometry>();
+  private readonly maxSide: number;
+
+  constructor(
+    private readonly tabs: TabResolver,
+    private readonly sessions: DebuggerSessions,
+    private readonly options: InputControllerOptions = {},
+  ) {
+    this.maxSide = options.maxScreenshotSide ?? MAX_SCREENSHOT_SIDE;
+  }
+
+  /** Drop per-tab state (tab closed, debugger detached). */
+  forget(tabId: number): void {
+    this.geometry.delete(tabId);
+  }
+
+  private async tabId(params: unknown): Promise<number> {
+    const tab = await this.tabs.resolveTab((params as { tabId?: unknown } | undefined)?.tabId);
+    return tab.id!;
+  }
+
+  /** Current viewport, DPR and the screenshot plan for it. */
+  private async measure(tabId: number): Promise<{ geometry: ScreenGeometry; pageX: number; pageY: number }> {
+    const metrics = await this.sessions.send<LayoutMetrics>(tabId, "Page.getLayoutMetrics");
+    const vv = metrics.cssVisualViewport;
+    const evaluated = await this.sessions.send<{ result?: { value?: unknown } }>(tabId, "Runtime.evaluate", {
+      expression: "window.devicePixelRatio",
+      returnByValue: true,
+    });
+    const dpr = typeof evaluated.result?.value === "number" ? evaluated.result.value : 1;
+    const plan = planScreenshot(vv.clientWidth, vv.clientHeight, dpr, this.maxSide);
+    const { width: _w, height: _h, ...geometry } = plan;
+    return { geometry, pageX: vv.pageX, pageY: vv.pageY };
+  }
+
+  /** measure(), but first let a just-attached session's viewport settle. */
+  private async settledMeasure(tabId: number): ReturnType<InputController["measure"]> {
+    await this.sessions.ensureAttached(tabId);
+    const wait = SETTLE_AFTER_ATTACH_MS - this.sessions.attachedFor(tabId);
+    if (wait > 0) await new Promise((r) => setTimeout(r, wait));
+    return this.measure(tabId);
+  }
+
+  /** The geometry agent coordinates for this tab refer to. */
+  private async currentGeometry(tabId: number): Promise<ScreenGeometry> {
+    const known = this.geometry.get(tabId);
+    if (known) return known;
+    const { geometry } = await this.measure(tabId);
+    this.geometry.set(tabId, geometry);
+    return geometry;
+  }
+
+  private async capture(
+    tabId: number,
+    format: ImageFormat,
+    quality: number,
+    clip: Rect & { scale: number },
+  ): Promise<{ data: string; width: number; height: number }> {
+    const params: Record<string, unknown> = { format, clip, fromSurface: true };
+    if (format === "jpeg") params.quality = quality;
+    const { data } = await this.sessions.send<{ data: string }>(tabId, "Page.captureScreenshot", params);
+    const size = imageDimensions(data);
+    if (!size) throw new MethodError(ErrorCodes.Internal, "Chrome returned an unreadable screenshot");
+    return { data, ...size };
+  }
+
+  async screenshot(params: unknown): Promise<ScreenshotResult> {
+    const p = (params ?? {}) as ScreenshotParams;
+    const format: ImageFormat = p.format ?? "jpeg";
+    if (format !== "jpeg" && format !== "png") throw invalid(`format must be jpeg or png`);
+    const quality = p.quality === undefined ? 80 : Math.round(finite(p.quality, "quality"));
+    if (quality < 1 || quality > 100) throw invalid("quality must be between 1 and 100");
+    const tabId = await this.tabId(p);
+    const { geometry: measured, pageX, pageY } = await this.settledMeasure(tabId);
+    const dpr = measured.devicePixelRatio;
+
+    if (p.region === undefined) {
+      const cssWidth = measured.cssWidth;
+      const cssHeight = measured.cssHeight;
+      // clip.scale multiplies the device-pixel output.
+      const shot = await this.capture(tabId, format, quality, {
+        x: pageX,
+        y: pageY,
+        width: cssWidth,
+        height: cssHeight,
+        scale: measured.downscale,
+      });
+      // Use the size Chrome actually produced, so the mapping is exact even if
+      // its scaling differs from the plan (rounding, zoom).
+      const geometry: ScreenGeometry = {
+        ...measured,
+        downscale: shot.width / (cssWidth * dpr),
+      };
+      this.geometry.set(tabId, geometry);
+      return {
+        tabId,
+        data: shot.data,
+        format,
+        width: shot.width,
+        height: shot.height,
+        scale: round4(imageScale(geometry)),
+        viewport: { width: cssWidth, height: cssHeight },
+        devicePixelRatio: dpr,
+      };
+    }
+
+    const region = p.region;
+    for (const k of ["x", "y", "width", "height"] as const) finite(region[k], `region.${k}`);
+    if (region.width <= 0 || region.height <= 0) throw invalid("region width and height must be positive");
+    // Region coordinates are in the frame clicks use; zooming doesn't change it.
+    const base = this.geometry.get(tabId) ?? measured;
+    if (!this.geometry.has(tabId)) this.geometry.set(tabId, measured);
+    const css = screenshotRectToCss(region, base);
+    if (css.width <= 0 || css.height <= 0) {
+      const { width, height } = imageSize(base);
+      throw invalid(`region lies outside the screenshot (${width}x${height})`);
+    }
+    const scale = regionScale(css.width, css.height, dpr, this.maxSide);
+    const shot = await this.capture(tabId, format, quality, {
+      x: pageX + css.x,
+      y: pageY + css.y,
+      width: css.width,
+      height: css.height,
+      scale: scale / dpr,
+    });
+    return {
+      tabId,
+      data: shot.data,
+      format,
+      width: shot.width,
+      height: shot.height,
+      scale: round4(shot.width / css.width),
+      viewport: { width: base.cssWidth, height: base.cssHeight },
+      devicePixelRatio: dpr,
+      region,
+    };
+  }
+
+  /** Map the agent's screenshot point to CSS pixels, rejecting points off the screenshot. */
+  private async toCss(tabId: number, x: unknown, y: unknown, what = "point"): Promise<{ x: number; y: number }> {
+    const sx = finite(x, `${what} x`);
+    const sy = finite(y, `${what} y`);
+    const g = await this.currentGeometry(tabId);
+    const { width, height } = imageSize(g);
+    if (sx < 0 || sy < 0 || sx > width || sy > height) {
+      throw invalid(`${what} (${sx}, ${sy}) is outside the screenshot (${width}x${height})`);
+    }
+    return screenshotToCss(sx, sy, g);
+  }
+
+  private pointer(tabId: number, x: number, y: number, action: PointerAction): void {
+    try {
+      this.options.notifyPointer?.(tabId, { type: POINTER_MESSAGE_TYPE, x, y, action });
+    } catch {
+      // The overlay is cosmetic.
+    }
+  }
+
+  private mouse(tabId: number, params: Record<string, unknown>): Promise<unknown> {
+    return this.sessions.send(tabId, "Input.dispatchMouseEvent", params);
+  }
+
+  async click(params: unknown): Promise<PointerResult> {
+    const p = (params ?? {}) as ClickParams;
+    const button: MouseButton = p.button ?? "left";
+    if (!(button in BUTTON_BITS)) throw invalid("button must be left, right or middle");
+    const clickCount = p.clickCount ?? 1;
+    if (!Number.isInteger(clickCount) || clickCount < 1 || clickCount > 3) throw invalid("clickCount must be 1, 2 or 3");
+    let modifiers: number;
+    try {
+      modifiers = parseModifiers(p.modifiers);
+    } catch (err) {
+      throw invalid((err as Error).message);
+    }
+    const tabId = await this.tabId(p);
+    const { x, y } = await this.toCss(tabId, p.x, p.y);
+    this.pointer(tabId, x, y, "click");
+    await this.mouse(tabId, { type: "mouseMoved", x, y, modifiers });
+    for (let n = 1; n <= clickCount; n++) {
+      await this.mouse(tabId, { type: "mousePressed", x, y, button, buttons: BUTTON_BITS[button], clickCount: n, modifiers });
+      await this.mouse(tabId, { type: "mouseReleased", x, y, button, buttons: 0, clickCount: n, modifiers });
+    }
+    return { tabId, x, y };
+  }
+
+  async mouseMove(params: unknown): Promise<PointerResult> {
+    const p = (params ?? {}) as PointParams;
+    const tabId = await this.tabId(p);
+    const { x, y } = await this.toCss(tabId, p.x, p.y);
+    this.pointer(tabId, x, y, "move");
+    await this.mouse(tabId, { type: "mouseMoved", x, y });
+    return { tabId, x, y };
+  }
+
+  async drag(params: unknown): Promise<PointerResult> {
+    const p = (params ?? {}) as DragParams;
+    const steps = p.steps ?? DEFAULT_DRAG_STEPS;
+    if (!Number.isInteger(steps) || steps < 1 || steps > MAX_DRAG_STEPS) {
+      throw invalid(`steps must be an integer from 1 to ${MAX_DRAG_STEPS}`);
+    }
+    const tabId = await this.tabId(p);
+    const from = await this.toCss(tabId, p.fromX, p.fromY, "from");
+    const to = await this.toCss(tabId, p.toX, p.toY, "to");
+    this.pointer(tabId, from.x, from.y, "drag");
+    await this.mouse(tabId, { type: "mouseMoved", x: from.x, y: from.y });
+    await this.mouse(tabId, { type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1 });
+    for (let i = 1; i <= steps; i++) {
+      const x = round2(from.x + ((to.x - from.x) * i) / steps);
+      const y = round2(from.y + ((to.y - from.y) * i) / steps);
+      await this.mouse(tabId, { type: "mouseMoved", x, y, button: "left", buttons: 1 });
+    }
+    this.pointer(tabId, to.x, to.y, "drag");
+    await this.mouse(tabId, { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1 });
+    return { tabId, x: to.x, y: to.y };
+  }
+
+  async scroll(params: unknown): Promise<PointerResult> {
+    const p = (params ?? {}) as ScrollParams;
+    const deltaX = p.deltaX === undefined ? 0 : finite(p.deltaX, "deltaX");
+    const deltaY = p.deltaY === undefined ? 0 : finite(p.deltaY, "deltaY");
+    if (deltaX === 0 && deltaY === 0) throw invalid("pass a non-zero deltaX or deltaY");
+    const tabId = await this.tabId(p);
+    const { x, y } = await this.toCss(tabId, p.x, p.y);
+    this.pointer(tabId, x, y, "scroll");
+    await this.mouse(tabId, { type: "mouseMoved", x, y });
+    await this.mouse(tabId, { type: "mouseWheel", x, y, deltaX, deltaY });
+    return { tabId, x, y };
+  }
+
+  async type(params: unknown): Promise<InputResult> {
+    const p = (params ?? {}) as TypeParams;
+    if (typeof p.text !== "string" || p.text === "") throw invalid("text must be a non-empty string");
+    if (p.text.length > MAX_TEXT_LENGTH) throw invalid(`text is longer than ${MAX_TEXT_LENGTH} characters`);
+    const tabId = await this.tabId(p);
+    await this.sessions.send(tabId, "Input.insertText", { text: p.text });
+    return { tabId };
+  }
+
+  async key(params: unknown): Promise<InputResult> {
+    const p = (params ?? {}) as KeyParams;
+    if (typeof p.keys !== "string") throw invalid("keys must be a string like \"Enter\" or \"ctrl+a\"");
+    let combos;
+    try {
+      combos = parseKeySequence(p.keys);
+    } catch (err) {
+      if (err instanceof KeyParseError) throw invalid(err.message);
+      throw err;
+    }
+    const tabId = await this.tabId(p);
+    for (const combo of combos) {
+      for (const event of comboToKeyEvents(combo)) {
+        await this.sessions.send(tabId, "Input.dispatchKeyEvent", event);
+      }
+    }
+    return { tabId };
+  }
+}
+
+function round2(v: number): number {
+  return Math.round(v * 100) / 100;
+}
+
+function round4(v: number): number {
+  return Math.round(v * 10_000) / 10_000;
+}

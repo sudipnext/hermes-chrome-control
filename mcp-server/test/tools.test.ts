@@ -81,11 +81,26 @@ function text(result: CallToolResult): string {
 const json = (result: CallToolResult) => JSON.parse(text(result));
 
 describe("MCP tools", () => {
-  it("lists the tab tools", async () => {
+  it("lists the tab and input tools", async () => {
     const { client } = await setup();
     const { tools } = await client.listTools();
     expect(tools.map((t) => t.name).sort()).toEqual(
-      ["navigate", "status", "tab_close", "tab_create", "tab_select", "tabs_list"].sort(),
+      [
+        "navigate",
+        "status",
+        "tab_close",
+        "tab_create",
+        "tab_select",
+        "tabs_list",
+        "screenshot",
+        "click",
+        "mouse_move",
+        "drag",
+        "scroll",
+        "type",
+        "key",
+        "wait",
+      ].sort(),
     );
     const navigate = tools.find((t) => t.name === "navigate")!;
     expect(Object.keys(navigate.inputSchema.properties ?? {}).sort()).toEqual(["action", "tabId", "timeoutMs", "url"]);
@@ -220,5 +235,73 @@ describe("MCP tools", () => {
     expect((await callTool("tab_select", { tabId: 1 })).isError).toBe(true);
     host.send({ id: first!.id, result: { stale: true } });
     expect(json(await callTool("tab_select", { tabId: 2 }))).toEqual({ second: true });
+  });
+
+  it("returns a screenshot as image content plus its geometry", async () => {
+    const { host, callTool } = await setup();
+    host.reply = () => ({
+      result: {
+        tabId: 4,
+        data: "QUJD",
+        format: "png",
+        width: 800,
+        height: 600,
+        scale: 1,
+        viewport: { width: 800, height: 600 },
+        devicePixelRatio: 1,
+      },
+    });
+    const result = await callTool("screenshot", { format: "png", region: { x: 0, y: 0, width: 10, height: 10 } });
+    expect(result.isError).toBeFalsy();
+    expect(result.content[0]).toEqual({ type: "image", data: "QUJD", mimeType: "image/png" });
+    expect(JSON.parse(text({ ...result, content: [result.content[1]!] }))).toEqual({
+      tabId: 4,
+      format: "png",
+      width: 800,
+      height: 600,
+      scale: 1,
+      viewport: { width: 800, height: 600 },
+      devicePixelRatio: 1,
+    });
+    expect(host.received[0]).toMatchObject({
+      method: "page.screenshot",
+      params: { format: "png", region: { x: 0, y: 0, width: 10, height: 10 } },
+    });
+  });
+
+  it("forwards input tools to their extension methods", async () => {
+    const { host, callTool } = await setup();
+    host.reply = (req) => ({ result: { method: req.method } });
+    await callTool("click", { x: 1, y: 2, button: "right", clickCount: 2 });
+    await callTool("mouse_move", { x: 1, y: 2 });
+    await callTool("drag", { fromX: 1, fromY: 2, toX: 3, toY: 4 });
+    await callTool("scroll", { x: 1, y: 2, deltaY: 100 });
+    await callTool("type", { text: "hi" });
+    await callTool("key", { keys: "ctrl+a Enter", tabId: 9 });
+    expect(host.received.map((r) => [r.method, r.params])).toEqual([
+      ["input.click", { x: 1, y: 2, button: "right", clickCount: 2 }],
+      ["input.mouseMove", { x: 1, y: 2 }],
+      ["input.drag", { fromX: 1, fromY: 2, toX: 3, toY: 4 }],
+      ["input.scroll", { x: 1, y: 2, deltaY: 100 }],
+      ["input.type", { text: "hi" }],
+      ["input.key", { keys: "ctrl+a Enter", tabId: 9 }],
+    ]);
+  });
+
+  it("rejects bad input arguments before they reach the extension", async () => {
+    const { host, callTool } = await setup();
+    expect((await callTool("click", { x: 1 })).isError).toBe(true);
+    expect((await callTool("click", { x: 1, y: 1, clickCount: 4 })).isError).toBe(true);
+    expect((await callTool("type", { text: "" })).isError).toBe(true);
+    expect((await callTool("wait", { ms: 10_001 })).isError).toBe(true);
+    expect(host.received).toEqual([]);
+  });
+
+  it("wait sleeps locally without the extension", async () => {
+    const { host, callTool } = await setup();
+    host.up = false;
+    const started = Date.now();
+    expect(json(await callTool("wait", { ms: 50 }))).toEqual({ waited: 50 });
+    expect(Date.now() - started).toBeGreaterThanOrEqual(45);
   });
 });

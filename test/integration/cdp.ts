@@ -1,0 +1,92 @@
+// Minimal DevTools protocol client for test assertions: connects to the test
+// browser's --remote-debugging-port and evaluates expressions in a page.
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+import { waitFor } from "./harness.js";
+
+interface Pending {
+  resolve: (value: any) => void;
+  reject: (err: Error) => void;
+}
+
+export class CdpClient {
+  private nextId = 1;
+  private readonly pending = new Map<number, Pending>();
+  private readonly sessions = new Map<string, string>();
+
+  private constructor(private readonly ws: WebSocket) {
+    ws.addEventListener("message", (event) => {
+      const msg = JSON.parse(String(event.data));
+      if (msg.id === undefined) return;
+      const p = this.pending.get(msg.id);
+      if (!p) return;
+      this.pending.delete(msg.id);
+      if (msg.error) p.reject(new Error(`${msg.error.message} (${msg.error.code})`));
+      else p.resolve(msg.result);
+    });
+  }
+
+  /** Connect to the browser of a profile launched with --remote-debugging-port=0. */
+  static async connect(profileDir: string): Promise<CdpClient> {
+    const portFile = join(profileDir, "DevToolsActivePort");
+    let lines: string[] = [];
+    await waitFor(
+      () => {
+        try {
+          lines = readFileSync(portFile, "utf8").trim().split("\n");
+          return lines.length >= 2;
+        } catch {
+          return false;
+        }
+      },
+      20_000,
+      "DevToolsActivePort",
+    );
+    const ws = new WebSocket(`ws://127.0.0.1:${lines[0]}${lines[1]}`);
+    await new Promise<void>((resolve, reject) => {
+      ws.addEventListener("open", () => resolve(), { once: true });
+      ws.addEventListener("error", () => reject(new Error("CDP websocket failed")), { once: true });
+    });
+    return new CdpClient(ws);
+  }
+
+  send<T = any>(method: string, params: object = {}, sessionId?: string): Promise<T> {
+    const id = this.nextId++;
+    return new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject });
+      this.ws.send(JSON.stringify({ id, method, params, ...(sessionId ? { sessionId } : {}) }));
+    });
+  }
+
+  private async sessionFor(url: string): Promise<string> {
+    const known = this.sessions.get(url);
+    if (known) return known;
+    const { targetInfos } = await this.send<{ targetInfos: Array<{ targetId: string; type: string; url: string }> }>(
+      "Target.getTargets",
+    );
+    const target = targetInfos.find((t) => t.type === "page" && t.url === url);
+    if (!target) throw new Error(`no page target at ${url}: ${JSON.stringify(targetInfos)}`);
+    const { sessionId } = await this.send<{ sessionId: string }>("Target.attachToTarget", {
+      targetId: target.targetId,
+      flatten: true,
+    });
+    this.sessions.set(url, sessionId);
+    return sessionId;
+  }
+
+  /** Runtime.evaluate in the page at `url`; returns the value. */
+  async evaluate<T = any>(url: string, expression: string): Promise<T> {
+    const sessionId = await this.sessionFor(url);
+    const { result, exceptionDetails } = await this.send(
+      "Runtime.evaluate",
+      { expression, returnByValue: true, awaitPromise: true },
+      sessionId,
+    );
+    if (exceptionDetails) throw new Error(`evaluate failed: ${JSON.stringify(exceptionDetails)}`);
+    return result.value as T;
+  }
+
+  close(): void {
+    this.ws.close();
+  }
+}
