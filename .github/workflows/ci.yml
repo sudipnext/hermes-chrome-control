@@ -40,5 +40,8 @@ jobs:
 
       - run: npm test
 
+      # The addons.mozilla.org (listed) build must pass Mozilla's linter.
+      - run: npm run lint:amo
+
       - name: Package a release (not published)
         run: npm run release -- --no-build
