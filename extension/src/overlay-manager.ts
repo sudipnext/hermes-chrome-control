@@ -1,10 +1,13 @@
 // Service-worker side of the in-page overlay (src/overlay.ts): injects it
-// into controlled tabs, forwards pointer events and agent state to it, and
-// hides it while a screenshot is captured.
+// into controlled tabs, forwards pointer events and agent state to it, hides
+// it while a screenshot is captured, and lets the agent's own mouse events
+// through the control bar.
 import {
+  OVERLAY_PASSTHROUGH_MESSAGE_TYPE,
   OVERLAY_STATE_MESSAGE_TYPE,
   type ApprovalRequest,
   OVERLAY_VISIBILITY_MESSAGE_TYPE,
+  type OverlayPassthroughMessage,
   type OverlayStateMessage,
   type OverlayVisibilityMessage,
   type PointerMessage,
@@ -98,19 +101,43 @@ export class OverlayManager {
    * Hide the overlay for a screenshot. Resolves once the page confirmed (or
    * after a short timeout) to a function that shows it again.
    */
-  async hide(tabId: number): Promise<() => void> {
+  hide(tabId: number): Promise<() => void> {
+    const message = (visible: boolean): OverlayVisibilityMessage => ({ type: OVERLAY_VISIBILITY_MESSAGE_TYPE, visible });
+    return this.toggle(tabId, message(false), message(true));
+  }
+
+  /**
+   * Let the agent's mouse events through the control bar while they are
+   * dispatched. Resolves once the page confirmed (or after a short timeout)
+   * to a function that makes the bar clickable again.
+   */
+  passthrough(tabId: number): Promise<() => void> {
+    const message = (passthrough: boolean): OverlayPassthroughMessage => ({
+      type: OVERLAY_PASSTHROUGH_MESSAGE_TYPE,
+      passthrough,
+    });
+    return this.toggle(tabId, message(true), message(false));
+  }
+
+  private async toggle(tabId: number, on: unknown, off: unknown): Promise<() => void> {
     const injected = this.injected.get(tabId);
     if (!injected) return () => {};
-    const hide: OverlayVisibilityMessage = { type: OVERLAY_VISIBILITY_MESSAGE_TYPE, visible: false };
     // An injection still under way (it waits for the document to be idle,
-    // which a pending navigation can hold up) must not hold up the capture.
+    // which a pending navigation can hold up) must not hold up the action.
+    let sent = false;
+    let restored = false;
     await Promise.race([
-      injected.then((ok) => ok && this.api.send(tabId, hide).catch(() => {})),
+      injected.then(async (ok) => {
+        // Too late: the action is over, and an "on" now would never be undone.
+        if (!ok || restored) return;
+        sent = true;
+        await this.api.send(tabId, on).catch(() => {});
+      }),
       new Promise((r) => setTimeout(r, HIDE_TIMEOUT_MS)),
     ]);
     return () => {
-      const show: OverlayVisibilityMessage = { type: OVERLAY_VISIBILITY_MESSAGE_TYPE, visible: true };
-      void this.api.send(tabId, show).catch(() => {});
+      restored = true;
+      if (sent) void this.api.send(tabId, off).catch(() => {});
     };
   }
 

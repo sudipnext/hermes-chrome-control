@@ -34,7 +34,7 @@ It downloads the latest release, checks it against the release's `SHA256SUMS`, a
   below, and opens `chrome://extensions`.
 
 Running it again is safe. Options go after `bash -s --`, e.g.
-`curl -fsSL .../install.sh | bash -s -- --version v0.1.2 --yes`:
+`curl -fsSL .../install.sh | bash -s -- --version v0.1.3 --yes`:
 
 | Option | |
 | --- | --- |
@@ -158,6 +158,14 @@ Hermes ⇄ stdio MCP ⇄ mcp-server ⇄ unix socket (0600) ⇄ native-host ⇄ n
 Why native messaging and not a localhost WebSocket: Chrome lets only the extension
 IDs listed in the host manifest talk to the host, so there is no open port and no
 pairing token.
+
+The socket is `hermes-chrome-control.sock` in `$XDG_RUNTIME_DIR`. Chrome starts the
+host with that variable set, but an MCP client may start the server without it
+(the MCP SDK's stdio transport passes only `HOME`, `PATH`, `SHELL`, `TERM`, `USER` and
+`LOGNAME` by default), so both sides fall back to `/run/user/<uid>` when it is a
+directory owned by you that only you can write to, and only then to a private
+`/tmp/hermes-chrome-control-<uid>/`. `HERMES_CHROME_CONTROL_SOCKET` overrides the path
+for both.
 
 Shared message shapes (`shared/`): request `{id, method, params}`, response
 `{id, result}` or `{id, error: {code, message}}`, event `{event, data}`. Between the
@@ -290,7 +298,7 @@ do:
 
 ```sh
 npm install && npm run release
-./install.sh --tarball dist-release/hermes-chrome-control-0.1.2.tar.gz
+./install.sh --tarball dist-release/hermes-chrome-control-0.1.3.tar.gz
 ```
 
 or point Chrome and Hermes straight at the checkout's `dist/` folders with

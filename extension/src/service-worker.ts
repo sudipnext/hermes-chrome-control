@@ -96,6 +96,7 @@ const input = new InputController(tabs, sessions, {
   refs: reader,
   notifyPointer: (tabId, message) => overlay.pointer(tabId, message),
   hideOverlay: (tabId) => overlay.hide(tabId),
+  passOverlay: (tabId) => overlay.passthrough(tabId),
 });
 const scripts = new PageScripts(tabs, sessions);
 

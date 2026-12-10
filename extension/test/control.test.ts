@@ -130,6 +130,39 @@ describe("OverlayManager", () => {
     expect(sent[1]).toEqual([5, { type: "hermes:overlay-visibility", visible: true }]);
   });
 
+  it("lets agent input through the control bar and back; never leaves it on after the action", async () => {
+    const { sent, overlay, api } = setup();
+    const noop = await overlay.passthrough(9);
+    noop();
+    expect(sent).toEqual([]);
+    overlay.add(5);
+    await overlay.ensure(5);
+    sent.length = 0;
+    const restore = await overlay.passthrough(5);
+    expect(sent).toEqual([[5, { type: "hermes:overlay-passthrough", passthrough: true }]]);
+    restore();
+    expect(sent[1]).toEqual([5, { type: "hermes:overlay-passthrough", passthrough: false }]);
+
+    // An injection that only completes after the action ended sends nothing.
+    vi.useFakeTimers();
+    try {
+      let finish!: () => void;
+      api.inject.mockImplementationOnce(() => new Promise<void>((r) => (finish = r)));
+      overlay.navigated(5);
+      void overlay.ensure(5);
+      sent.length = 0;
+      const pending = overlay.passthrough(5);
+      await vi.advanceTimersByTimeAsync(600);
+      const late = await pending;
+      late();
+      finish();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(sent.map(([, m]) => (m as { type: string }).type)).toEqual(["hermes:overlay-state"]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("forwards pointer events after injecting and removes the overlay when control ends", async () => {
     const { sent, overlay } = setup();
     overlay.add(5);

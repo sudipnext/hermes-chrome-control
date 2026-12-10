@@ -405,12 +405,27 @@ export interface PointerMessage {
   action: PointerAction;
 }
 
+/** Attribute on the overlay's host element (a child of <html>). */
+export const OVERLAY_HOST_ATTRIBUTE = "data-hermes-overlay";
+
 /** Service worker -> overlay: show or hide the whole overlay (hidden while a screenshot is taken). */
 export const OVERLAY_VISIBILITY_MESSAGE_TYPE = "hermes:overlay-visibility";
 
 export interface OverlayVisibilityMessage {
   type: typeof OVERLAY_VISIBILITY_MESSAGE_TYPE;
   visible: boolean;
+}
+
+/**
+ * Service worker -> overlay: let the agent's mouse events through the control
+ * bar (on while the agent's input is dispatched, so a click meant for the page
+ * under the bar reaches the page). Counted: every true needs a false.
+ */
+export const OVERLAY_PASSTHROUGH_MESSAGE_TYPE = "hermes:overlay-passthrough";
+
+export interface OverlayPassthroughMessage {
+  type: typeof OVERLAY_PASSTHROUGH_MESSAGE_TYPE;
+  passthrough: boolean;
 }
 
 /** Service worker -> overlay: the agent's state, for the control bar and the glow. */

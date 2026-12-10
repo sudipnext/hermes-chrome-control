@@ -76,12 +76,12 @@ export class TestBrowser {
   chrome: ChildProcess | undefined;
   output = "";
 
-  constructor(name: string) {
+  constructor(name: string, opts: { socketPath?: string } = {}) {
     const profilesRoot = join(repoRoot, ".test-profiles");
     mkdirSync(profilesRoot, { recursive: true });
     this.profileDir = mkdtempSync(join(profilesRoot, `${name}-`));
     const runtimeDir = process.env.XDG_RUNTIME_DIR ?? tmpdir();
-    this.socketPath = join(runtimeDir, `hcc-test-${name}-${process.pid}.sock`);
+    this.socketPath = opts.socketPath ?? join(runtimeDir, `hcc-test-${name}-${process.pid}.sock`);
     this.logPath = join(this.profileDir, "native-host.log");
   }
 
@@ -90,7 +90,18 @@ export class TestBrowser {
     return runInstall(["--no-build", "--user-data-dir", this.profileDir]);
   }
 
-  launch(extraArgs: string[] = [], opts: { extensionDir?: string; env?: NodeJS.ProcessEnv } = {}): void {
+  /**
+   * defaultSocket: don't set HERMES_CHROME_CONTROL_SOCKET, so the host picks
+   * its socket path itself (the constructor's socketPath must match it).
+   */
+  launch(extraArgs: string[] = [], opts: { extensionDir?: string; env?: NodeJS.ProcessEnv; defaultSocket?: boolean } = {}): void {
+    const env: NodeJS.ProcessEnv = {
+      ...process.env,
+      ...opts.env,
+      HERMES_CHROME_CONTROL_SOCKET: this.socketPath,
+      HERMES_CHROME_CONTROL_LOG: this.logPath,
+    };
+    if (opts.defaultSocket) delete env.HERMES_CHROME_CONTROL_SOCKET;
     this.chrome = spawn(
       chromePath,
       [
@@ -108,12 +119,7 @@ export class TestBrowser {
       ],
       {
         // The host inherits Chrome's environment.
-        env: {
-          ...process.env,
-          ...opts.env,
-          HERMES_CHROME_CONTROL_SOCKET: this.socketPath,
-          HERMES_CHROME_CONTROL_LOG: this.logPath,
-        },
+        env,
         detached: true,
         stdio: ["ignore", "pipe", "pipe"],
       },

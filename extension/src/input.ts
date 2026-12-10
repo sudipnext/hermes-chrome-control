@@ -56,6 +56,12 @@ export interface InputControllerOptions {
    * is hidden, to a function that shows it again.
    */
   hideOverlay?: (tabId: number) => Promise<() => void>;
+  /**
+   * Lets the agent's mouse events through the overlay's control bar, so a
+   * click meant for the page under the bar reaches the page; resolves once
+   * in effect, to a function that ends it.
+   */
+  passOverlay?: (tabId: number) => Promise<() => void>;
   /** Long-side limit for screenshots (default 1568). */
   maxScreenshotSide?: number;
 }
@@ -306,6 +312,16 @@ export class InputController {
     return this.sessions.send(tabId, "Input.dispatchMouseEvent", params);
   }
 
+  /** Run a sequence of mouse events with the overlay's control bar letting them through. */
+  private async throughOverlay<T>(tabId: number, run: () => Promise<T>): Promise<T> {
+    const restore = (await this.options.passOverlay?.(tabId).catch(() => undefined)) ?? (() => {});
+    try {
+      return await run();
+    } finally {
+      restore();
+    }
+  }
+
   async click(params: unknown): Promise<PointerResult> {
     const p = (params ?? {}) as ClickParams;
     const button: MouseButton = p.button ?? "left";
@@ -333,11 +349,13 @@ export class InputController {
     modifiers: number,
   ): Promise<void> {
     this.pointer(tabId, x, y, "click");
-    await this.mouse(tabId, { type: "mouseMoved", x, y, modifiers });
-    for (let n = 1; n <= clickCount; n++) {
-      await this.mouse(tabId, { type: "mousePressed", x, y, button, buttons: BUTTON_BITS[button], clickCount: n, modifiers });
-      await this.mouse(tabId, { type: "mouseReleased", x, y, button, buttons: 0, clickCount: n, modifiers });
-    }
+    await this.throughOverlay(tabId, async () => {
+      await this.mouse(tabId, { type: "mouseMoved", x, y, modifiers });
+      for (let n = 1; n <= clickCount; n++) {
+        await this.mouse(tabId, { type: "mousePressed", x, y, button, buttons: BUTTON_BITS[button], clickCount: n, modifiers });
+        await this.mouse(tabId, { type: "mouseReleased", x, y, button, buttons: 0, clickCount: n, modifiers });
+      }
+    });
   }
 
   async mouseMove(params: unknown): Promise<PointerResult> {
@@ -345,7 +363,7 @@ export class InputController {
     const tabId = await this.tabId(p);
     const at = await this.point(tabId, p.x, p.y, p.ref);
     this.pointer(tabId, at.x, at.y, "move");
-    await this.mouse(tabId, { type: "mouseMoved", x: at.x, y: at.y });
+    await this.throughOverlay(tabId, () => this.mouse(tabId, { type: "mouseMoved", x: at.x, y: at.y }));
     return { tabId, ...at };
   }
 
@@ -363,15 +381,17 @@ export class InputController {
       from = await this.point(tabId, undefined, undefined, p.fromRef, "from", false);
     }
     this.pointer(tabId, from.x, from.y, "drag");
-    await this.mouse(tabId, { type: "mouseMoved", x: from.x, y: from.y });
-    await this.mouse(tabId, { type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1 });
-    for (let i = 1; i <= steps; i++) {
-      const x = round2(from.x + ((to.x - from.x) * i) / steps);
-      const y = round2(from.y + ((to.y - from.y) * i) / steps);
-      await this.mouse(tabId, { type: "mouseMoved", x, y, button: "left", buttons: 1 });
-    }
-    this.pointer(tabId, to.x, to.y, "drag");
-    await this.mouse(tabId, { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1 });
+    await this.throughOverlay(tabId, async () => {
+      await this.mouse(tabId, { type: "mouseMoved", x: from.x, y: from.y });
+      await this.mouse(tabId, { type: "mousePressed", x: from.x, y: from.y, button: "left", buttons: 1, clickCount: 1 });
+      for (let i = 1; i <= steps; i++) {
+        const x = round2(from.x + ((to.x - from.x) * i) / steps);
+        const y = round2(from.y + ((to.y - from.y) * i) / steps);
+        await this.mouse(tabId, { type: "mouseMoved", x, y, button: "left", buttons: 1 });
+      }
+      this.pointer(tabId, to.x, to.y, "drag");
+      await this.mouse(tabId, { type: "mouseReleased", x: to.x, y: to.y, button: "left", buttons: 0, clickCount: 1 });
+    });
     return { tabId, ...to };
   }
 
@@ -384,8 +404,10 @@ export class InputController {
     const at = await this.point(tabId, p.x, p.y, p.ref);
     const { x, y } = at;
     this.pointer(tabId, x, y, "scroll");
-    await this.mouse(tabId, { type: "mouseMoved", x, y });
-    await this.mouse(tabId, { type: "mouseWheel", x, y, deltaX, deltaY });
+    await this.throughOverlay(tabId, async () => {
+      await this.mouse(tabId, { type: "mouseMoved", x, y });
+      await this.mouse(tabId, { type: "mouseWheel", x, y, deltaX, deltaY });
+    });
     return { tabId, ...at };
   }
 
