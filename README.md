@@ -325,7 +325,8 @@ It builds the listed variant (`npm run build:amo` → `extension/dist/firefox-am
 uploads it on the listed channel with a `git archive` source zip and
 `docs/amo/reviewer-notes.md` as reviewer notes (AMO caps them at 3000 characters, so the
 full guide is `docs/amo/reviewer-guide.md`, shipped in the source zip), and sets the listing from
-`docs/amo/listing.md`, `docs/amo/privacy-policy.md` and `docs/amo/screenshots/`
+`docs/amo/listing.md`, `docs/amo/privacy-policy.md`, `docs/amo/screenshots/` and the icon
+`extension/icons/icon-128.png`
 (`scripts/amo-submit.mjs`; `npm run amo:submit -- --dry-run` shows what it would send).
 The version then waits for Mozilla's review; the job summary has its status, and lists any
 field AMO refused for you to fill in on the developer hub. Edit the listing in
