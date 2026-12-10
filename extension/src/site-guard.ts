@@ -265,6 +265,11 @@ export interface GateOptions {
    * say), so the result can say so.
    */
   afterAction?: (tabId: number) => Promise<void>;
+  /**
+   * Runs before a read (except find, which only uses the stored snapshot) or
+   * an approved action: makes sure the page can answer.
+   */
+  beforePageWork?: (tabId: number) => Promise<unknown>;
 }
 
 function interruptedResult(err: DialogInterrupt, done?: unknown): InterruptedByDialogResult {
@@ -331,6 +336,7 @@ export function gateHandlers(
           url = now;
         }
         let result: unknown;
+        await options.beforePageWork?.(tab.id!);
         try {
           result = await handler(params);
         } catch (err) {
@@ -346,6 +352,7 @@ export function gateHandlers(
         }
         return result;
       }
+      if (method !== Methods.Find) await options.beforePageWork?.(tab.id!);
       return handler(params);
     });
   }

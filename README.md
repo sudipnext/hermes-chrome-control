@@ -32,71 +32,160 @@ length + UTF-8 JSON, at most 1 MB host → extension); on the socket, as
 newline-delimited JSON. The host serves one socket client at a time and maps
 request ids so responses reach the client that asked.
 
-## Build and install
+## Install in Google Chrome
 
-Requires Node 20+ and npm.
+Requires Node 20+, npm, and Google Chrome or Chromium on Linux.
 
-```sh
-npm install
-scripts/install.sh            # builds, registers the native host for Chrome and Chromium
-```
+1. **Build and register the native host.**
 
-`install.sh` writes `com.sudipnext.hermes_chrome_control.json` and a small launcher
-(pinning the current `node`) into `~/.config/google-chrome/NativeMessagingHosts/`
-and `~/.config/chromium/NativeMessagingHosts/`. It is safe to re-run;
-`scripts/install.sh --uninstall` removes what it wrote. `--user-data-dir DIR`
-registers for a single browser profile directory instead (used by the tests).
+   ```sh
+   git clone https://github.com/sudipnext/hermes-chrome-control
+   cd hermes-chrome-control
+   npm install
+   scripts/install.sh
+   ```
 
-Then load the extension: `chrome://extensions` → Developer mode → Load unpacked →
-`extension/dist`. Its ID is fixed by the `key` in `extension/manifest.json`
-(`dempbkmlkdjninmhjbdmbjpclfegjkaf`), which is what the host manifest allows;
-`scripts/gen-key.sh` documents how that key was made. The private `.pem` is never
-committed.
+   `install.sh` runs `npm run build`, then writes `com.sudipnext.hermes_chrome_control.json`
+   and a small launcher (pinning the current `node`) into
+   `~/.config/google-chrome/NativeMessagingHosts/` and
+   `~/.config/chromium/NativeMessagingHosts/`. It is safe to re-run. It ends by printing
+   the Hermes config snippet (next section); it never edits your Hermes config.
+   Options: `--no-build`, `--user-data-dir DIR` (register for one browser profile
+   directory only; the tests use this), `--print-config`, `--uninstall`.
 
-Once the extension is loaded it starts the host, which listens on
+2. **Load the extension.** Open `chrome://extensions`, turn on **Developer mode** (top
+   right), click **Load unpacked** and pick the `extension/dist` folder of this checkout.
+
+3. **Check the ID.** The card for "Hermes Chrome Control" must show the ID
+   `dempbkmlkdjninmhjbdmbjpclfegjkaf`. It is fixed by the `key` in
+   `extension/manifest.json`, and the host manifest only lets that ID in
+   (`scripts/gen-key.sh` documents how the key was made; the private `.pem` is never
+   committed). A different ID means Chrome loaded another copy; see Troubleshooting.
+
+Once loaded, the extension starts the host, which listens on
 `$XDG_RUNTIME_DIR/hermes-chrome-control.sock` (mode 0600) and logs to
-`~/.local/state/hermes-chrome-control/native-host.log`. Overrides:
-`HERMES_CHROME_CONTROL_SOCKET`, `HERMES_CHROME_CONTROL_LOG`. Quick check:
+`~/.local/state/hermes-chrome-control/native-host.log` (overrides:
+`HERMES_CHROME_CONTROL_SOCKET`, `HERMES_CHROME_CONTROL_LOG`). The toolbar icon's badge
+shows **on** when the host is connected. Quick check from a shell:
 
 ```sh
 echo '{"id":1,"method":"ping"}' | nc -U -q1 "$XDG_RUNTIME_DIR/hermes-chrome-control.sock"
 # {"id":1,"result":{"pong":true,"version":"0.1.0"}}
 ```
 
-### Hermes
+## Connect Hermes
 
-`install.sh` ends by printing the MCP server entry for `~/.hermes/config.yaml`; it
-never edits that file. `scripts/install.sh --print-config` prints just the snippet:
+Add the MCP server to `~/.hermes/config.yaml` (or `$HERMES_HOME/config.yaml` for a
+profile). `scripts/install.sh --print-config` prints the snippet with your paths filled in:
 
 ```yaml
 mcp_servers:
   chrome:
-    command: "/usr/bin/node"
+    command: "/usr/bin/node"          # the node install.sh found
     args: ["/path/to/hermes-chrome-control/mcp-server/dist/main.js"]
 ```
 
-Check it with `hermes mcp test chrome`, then start a new Hermes session (or `/reload mcp`).
-The server connects to the socket on the first tool call and reconnects after Chrome
-restarts. If the extension isn't running, tools fail with "Chrome extension not
-connected: open Chrome with the Hermes extension enabled".
+Then restart Hermes (or run `/reload mcp` in a session) and check the connection:
 
-| Tool | What it does |
-| --- | --- |
-| `status` | Socket path, whether the extension answers, its version |
-| `tabs_list` | Tabs in the "Hermes" group: id, url, title, active |
-| `tab_create` | Opens a tab in the "Hermes" group (creating the group if needed), optionally at a URL, and waits for it to load |
-| `tab_close`, `tab_select` | Close or activate a Hermes tab |
-| `navigate` | Load a URL, or `back` / `forward` / `reload`, and wait for the load (with a timeout) |
-| `screenshot` | JPEG/PNG of the viewport, long side <= 1568 px, as image content plus width, height, scale, CSS viewport and devicePixelRatio; `region` returns a zoomed crop |
-| `click`, `mouse_move`, `drag`, `scroll` | Mouse input at screenshot coordinates or at an element `ref` (button, double/triple click, modifiers; wheel deltas) |
-| `type`, `key` | Insert text (optionally clicking a `ref` first); press combos like `Enter`, `ctrl+a`, `shift+Tab` |
-| `read_page` | Accessibility tree as compact text: role, name, value, state per line; controls and landmarks carry refs like `[e12]`. `filter` `all` / `interactive`, `max_chars` (default 20 000) |
-| `find` | Text and/or role search over the latest `read_page` snapshot; returns refs |
-| `get_text` | Readable text of the page (main/article region when present), truncated |
-| `form_input` | Set a select, checkbox, radio, input or textarea by `ref` |
-| `js` | Run JavaScript in the page (`Runtime.evaluate`, promises awaited, top-level await); returns the value as JSON, truncated at `max_chars`; `timeoutMs` up to 30 s |
-| `dialog` | Accept or dismiss the open `alert` / `confirm` / `prompt` (with `text` for a prompt) |
-| `wait` | Sleep up to 10 s |
+```sh
+hermes mcp test chrome     # ✓ Connected, ✓ Tools discovered: 20
+```
+
+The tools show up in Hermes as `mcp_chrome_<tool>` (`mcp_chrome_screenshot`, ...). The
+server connects to the socket on the first tool call and reconnects after Chrome
+restarts; the `status` tool reports whether the extension answers.
+
+## Using it
+
+- **The Hermes tab group.** The agent only sees and controls tabs in a tab group named
+  "Hermes". `tab_create` opens one there (creating the group if needed); your other tabs
+  are invisible to it. Drag a tab out of the group to take it back.
+- **What you see.** A controlled tab shows the agent's pointer, a glow while a request
+  runs, and a control bar at the top with Pause and Stop. Chrome also shows its own
+  "Hermes Chrome Control started debugging this browser" banner while attached.
+- **Approval prompts.** Reading a page needs no approval. The first action (click, type,
+  scroll, `js`, ...) on a new site shows a prompt in the control bar and the toolbar
+  popup: **Allow once** (until Stop or the browser closes), **Always allow this site**, or
+  **Deny**. The agent's call waits up to 60 s for your answer. Approved sites are listed
+  in the popup with Revoke.
+- **Stop and Pause.** **Stop** (control bar, or the popup's Stop all) cancels everything
+  the agent is doing, detaches from all tabs, and tells the agent you stopped it.
+  **Pause** holds the agent's next calls until you press Resume (after 25 s they fail with
+  `paused_by_user`, so the agent knows to wait).
+- **Blocklist and sensitive fields.** Browser pages, the Web Store, account security,
+  password managers, payment, banking and crypto sites are blocked by default (edit the
+  list in the popup). The agent can't type into password, one-time-code or card fields; it
+  asks you to fill those.
+
+## Tool reference
+
+Coordinates (`x`, `y`, ...) are pixels of the tab's latest screenshot; `ref` is an
+element ref like `e12` from `read_page` or `find`. `tabId` defaults to the active Hermes
+tab.
+
+| Tool | Arguments | What it does |
+| --- | --- | --- |
+| `status` | | Whether the extension is connected; its version and the socket path |
+| `tabs_list` | | Tabs in the "Hermes" group: id, url, title, active |
+| `tab_create` | `url?`, `timeoutMs?` | Open a tab in the "Hermes" group (creating the group), optionally at a URL, and wait for it to load |
+| `tab_close` | `tabId` | Close a Hermes tab |
+| `tab_select` | `tabId` | Make a Hermes tab the active one |
+| `navigate` | `url?` or `action?` (`back` / `forward` / `reload`), `tabId?`, `timeoutMs?` | Load a URL or move through history; waits for the load (returns `loaded: false` on timeout) |
+| `screenshot` | `tabId?`, `format?` (`jpeg` / `png`), `quality?`, `region?` | Viewport image, long side <= 1568 px, plus width, height, scale, CSS viewport and devicePixelRatio; `region` returns a zoomed crop |
+| `click` | `x?`, `y?` or `ref?`, `button?`, `clickCount?`, `modifiers?`, `tabId?` | Click (left/right/middle, double/triple, with modifiers) |
+| `mouse_move` | `x?`, `y?` or `ref?`, `tabId?` | Move the mouse (hover) |
+| `drag` | `fromX?`, `fromY?` or `fromRef?`; `toX?`, `toY?` or `toRef?`; `steps?`, `tabId?` | Press, move, release |
+| `scroll` | `x?`, `y?` or `ref?`, `deltaX?`, `deltaY?`, `tabId?` | Mouse-wheel scroll of whatever is under the point (`deltaY > 0` scrolls down) |
+| `type` | `text`, `ref?`, `tabId?` | Insert text, clicking `ref` first if given |
+| `key` | `keys`, `tabId?` | Press combos like `Enter`, `ctrl+a`, `shift+Tab` (space-separated for several) |
+| `read_page` | `filter?` (`all` / `interactive`), `max_chars?`, `tabId?` | Accessibility tree as compact text, one node per line with role, name, value, state; controls and landmarks carry refs |
+| `find` | `query?`, `role?`, `limit?`, `tabId?` | Search the latest `read_page` snapshot by text and/or role; returns refs |
+| `get_text` | `max_chars?`, `tabId?` | Readable text of the page (main/article region when present) |
+| `form_input` | `ref`, `value`, `tabId?` | Set a select, checkbox, radio, input or textarea, firing input/change events |
+| `js` | `code`, `timeoutMs?`, `max_chars?`, `tabId?` | Run JavaScript in the page (promises and top-level await); returns the value as JSON |
+| `dialog` | `action` (`accept` / `dismiss`), `text?`, `tabId?` | Answer the open `alert` / `confirm` / `prompt` |
+| `wait` | `ms` | Sleep up to 10 s |
+
+Errors come back as tool errors ending in a code in brackets, e.g. `[stale_ref]`,
+`[approval_denied]`, `[stopped_by_user]`, `[page_unresponsive]`.
+
+## Uninstall
+
+1. `chrome://extensions` → Hermes Chrome Control → **Remove**.
+2. `scripts/install.sh --uninstall` removes the host manifests and launchers it wrote
+   (add `--user-data-dir DIR` if you installed that way).
+3. Delete the `chrome:` entry under `mcp_servers` in your Hermes config and restart Hermes.
+4. Optional: remove the log, `~/.local/state/hermes-chrome-control/`.
+
+## Troubleshooting
+
+- **"Chrome extension not connected"** from every tool, or the badge shows **off**.
+  Open the extension's service worker console (`chrome://extensions` → Hermes Chrome
+  Control → *service worker*) and look for `native host disconnected`:
+  - *Specified native messaging host not found*: the host manifest isn't where this
+    Chrome looks. Re-run `scripts/install.sh` (it covers the default Chrome and Chromium
+    profiles; for a custom `--user-data-dir` profile pass the same flag). Snap and
+    Flatpak browsers use their own config directories and aren't covered.
+  - *Native host has exited*: the launcher failed; check
+    `~/.local/state/hermes-chrome-control/native-host.log`, and re-run `install.sh` if
+    you moved the checkout or changed node versions (the launcher pins both paths).
+  - Then reload the extension or restart Chrome.
+- **ID mismatch** (*Access to the specified native messaging host is forbidden*, or the
+  extension card shows an ID other than `dempbkmlkdjninmhjbdmbjpclfegjkaf`). The host
+  manifest only allows that ID. Load unpacked from this checkout's `extension/dist`
+  (whose `manifest.json` carries the `key`), not from a copy without it, and remove any
+  other copy of the extension.
+- **Clicked Cancel on Chrome's debugging banner.** That detaches Hermes; the agent's next
+  call on that tab fails with `debugger_canceled` and asks you before retrying. The call
+  after that reattaches (the banner shows again).
+- **`hermes mcp test chrome` fails to connect.** Check the `command` and `args` paths in
+  the config (re-run `scripts/install.sh --print-config`) and that `mcp-server/dist/main.js`
+  exists (`npm run build`).
+- **A tool returns `page_unresponsive`.** The page's renderer doesn't answer: either a
+  navigation never committed (the extension already tried stopping it), or a script is
+  stuck. Reload the tab or navigate elsewhere.
+
+## How it works
 
 Tab tools refuse tabs outside the "Hermes" group (`tab_not_allowed`), and URLs other
 than http, https, file and data (data only through `tab_create`, because
@@ -124,7 +213,15 @@ npm run build       # esbuild → extension/dist, native-host/dist, mcp-server/d
 npm run typecheck
 npm test            # build, unit tests, and the Chrome integration tests
 npm run test:unit   # unit tests only
+npm run e2e         # opt-in: the agent flow on https://presenton.ai (needs network)
 ```
+
+`npm run e2e` (`e2e/presenton.test.ts`, not part of `npm test`) drives the real MCP
+server through an MCP client against a live site: `tab_create`, `navigate`, approving
+the site by clicking *Always allow* in the page's control bar, `screenshot`,
+`read_page interactive`, clicking a top-nav link by ref, checking the URL changed,
+`scroll`, `screenshot`. No sign-in or form submission. Screenshots and the `read_page`
+text go to `e2e/artifacts/` (gitignored). `E2E_SITE` points it at another site.
 
 The integration tests (`test/integration/`) launch Chrome for Testing headless with
 `--load-extension=extension/dist` and a throwaway profile under `.test-profiles/`,
@@ -136,7 +233,9 @@ form page with a hidden button and iframes, and clicks, types and fills it by re
 `mcp-overlay.test.ts` checks the agent pointer (inside the overlay's closed shadow root),
 that the agent's screenshots carry no overlay pixels, and Pause/Stop from the control bar
 and the popup; `mcp-safety.test.ts` covers site approval (clicking Allow in the in-page
-prompt), the blocklist, the sensitive-field guard, dialogs and `js`. Tests that aren't about
+prompt), the blocklist, the sensitive-field guard, dialogs and `js`;
+`mcp-pending-nav.test.ts` checks that `get_text`, `screenshot`, `click` and `read_page`
+return while a navigation to a server that never answers is pending. Tests that aren't about
 approval pre-approve their local origin through extension storage. They check the page
 over a `--remote-debugging-port` DevTools connection. They use `CHROME_PATH` (default: the
 Hermes-managed Chrome for Testing) and are skipped if that binary is missing.
@@ -154,8 +253,9 @@ never touch your real browser profile.
 - **Stop** (control bar or toolbar popup) answers every running and queued request
   with a `stopped_by_user` error, detaches the debugger from all tabs, and fails the
   agent's next call the same way so it learns about it; later calls work again.
-  **Pause** holds new requests until Resume (the MCP server's 30 s request timeout
-  still applies). The toolbar badge shows on / off / `||` (connected, disconnected,
+  **Pause** holds new requests until Resume; a call held longer than 25 s fails with
+  `paused_by_user` (telling the agent to wait for Resume), before the MCP server's 30 s
+  request timeout would. The toolbar badge shows on / off / `||` (connected, disconnected,
   paused); the popup lists the Hermes tabs and has Stop all.
 - **Site approval.** Reading (`screenshot`, `read_page`, `find`, `get_text`,
   `tabs_list`) needs none. The first action (`click`, `type`, `key`, `scroll`, `drag`,

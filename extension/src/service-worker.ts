@@ -26,6 +26,8 @@ const log = (...args: unknown[]) => console.log("[hermes]", ...args);
 
 /** The glow stays on this long after the last request, so it doesn't flicker between calls. */
 const ACTIVE_LINGER_MS = 3_000;
+/** How long an action waits for its post-action dialog probe. */
+const AFTER_ACTION_PROBE_MS = 1_500;
 
 const tabs = new TabController(chrome);
 
@@ -73,6 +75,7 @@ const sessions = new DebuggerSessions(chrome.debugger as unknown as DebuggerApi,
     emit(info ? Events.DialogOpened : Events.DialogClosed, info ?? { tabId });
   },
   onAttached: (tabId) => overlay.add(tabId),
+  isLoading: async (tabId) => (await chrome.tabs.get(tabId)).status === "loading",
   onEnded: (tabId) => overlay.remove(tabId),
   onDetached: (tabId, reason) => {
     forgetTab(tabId);
@@ -157,10 +160,15 @@ const handlers = gateHandlers(
   guard,
   tabs,
   {
+    beforePageWork: (tabId) => sessions.ready(tabId),
     afterAction: async (tabId) => {
       const open = sessions.dialog(tabId);
       if (open) throw new DialogInterrupt(open);
-      if (sessions.isAttached(tabId)) await sessions.send(tabId, "Runtime.evaluate", { expression: "0" });
+      if (!sessions.isAttached(tabId)) return;
+      // Catches a dialog the action's handlers opened. Bounded: if the action
+      // started a navigation, the probe waits for it to commit.
+      const probe = sessions.send(tabId, "Runtime.evaluate", { expression: "0" });
+      await Promise.race([probe, new Promise((r) => setTimeout(r, AFTER_ACTION_PROBE_MS))]);
     },
   },
 );

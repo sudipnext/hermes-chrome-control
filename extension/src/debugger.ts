@@ -49,6 +49,28 @@ export interface DebuggerSessionsOptions {
   pageEvents?: boolean;
   /** A dialog opened (info) or closed (null) in a tab. */
   onDialog?: (tabId: number, info: DialogInfo | null) => void;
+  /** Whether the tab is loading (chrome.tabs status); ready() only stops a navigation when it is. */
+  isLoading?: (tabId: number) => Promise<boolean>;
+  /** How long ready() waits for the page before stopping a pending navigation. Default 8 s. */
+  readyWaitMs?: number;
+  /** How long ready() then waits once more. Default 5 s. */
+  readyRetryMs?: number;
+}
+
+export const READY_WAIT_MS = 8_000;
+export const READY_RETRY_MS = 5_000;
+const PAGE_ENABLE_WAIT_MS = 1_000;
+
+/** Resolves true if `p` settles (either way) within `ms`. */
+function settlesWithin(p: Promise<unknown>, ms: number): Promise<boolean> {
+  let timer: ReturnType<typeof setTimeout>;
+  return Promise.race([
+    p.then(
+      () => true,
+      () => true,
+    ),
+    new Promise<boolean>((r) => (timer = setTimeout(() => r(false), ms))),
+  ]).finally(() => clearTimeout(timer));
 }
 
 /** The method that handles a dialog: the one command allowed while it is open. */
@@ -213,11 +235,12 @@ export class DebuggerSessions {
 
   private async enablePageEvents(tabId: number): Promise<void> {
     if (!this.options.pageEvents) return;
-    try {
-      await this.api.sendCommand({ tabId }, "Page.enable");
-    } catch (err) {
+    const enable = this.api.sendCommand({ tabId }, "Page.enable").catch((err) => {
       this.options.log?.("Page.enable failed; dialogs won't be tracked", tabId, err);
-    }
+    });
+    // Page.enable is renderer-side, so it waits for a pending navigation to
+    // commit; don't hold the attach for it (it takes effect when it lands).
+    await settlesWithin(enable, PAGE_ENABLE_WAIT_MS);
   }
 
   /**
@@ -254,6 +277,41 @@ export class DebuggerSessions {
       waiting.delete(interrupt);
       if (waiting.size === 0 && this.inFlight.get(tabId) === waiting) this.inFlight.delete(tabId);
     }
+  }
+
+  /**
+   * Wait until the page's renderer answers, so commands that need it don't
+   * hang. While a navigation is pending (sent, not yet committed) Chrome holds
+   * every renderer-side command (Runtime.evaluate, Page.getLayoutMetrics,
+   * Accessibility.*, DOM.*) until it commits, which for a server that never
+   * answers is forever. Browser-side ones (Page.captureScreenshot, Input.*,
+   * Page.stopLoading) still run. So: probe with a trivial evaluate; if it
+   * hasn't answered after readyWaitMs and the tab is loading, stop the
+   * navigation (the tab stays on the page it shows) and wait once more.
+   * Resolves with whether it had to stop a navigation.
+   */
+  async ready(tabId: number): Promise<{ stoppedLoading: boolean }> {
+    const probe = this.send(tabId, "Runtime.evaluate", { expression: "0", returnByValue: true });
+    probe.catch(() => {});
+    if (await settlesWithin(probe, this.options.readyWaitMs ?? READY_WAIT_MS)) {
+      await probe;
+      return { stoppedLoading: false };
+    }
+    const loading = (await this.options.isLoading?.(tabId).catch(() => true)) ?? true;
+    if (loading) {
+      this.options.log?.(`tab ${tabId}: navigation pending too long, stopping it`);
+      await this.send(tabId, "Page.stopLoading");
+      if (await settlesWithin(probe, this.options.readyRetryMs ?? READY_RETRY_MS)) {
+        await probe;
+        return { stoppedLoading: true };
+      }
+    }
+    throw new MethodError(
+      ErrorCodes.PageUnresponsive,
+      loading
+        ? `the page in tab ${tabId} doesn't respond, even after stopping its pending navigation; navigate elsewhere or reload`
+        : `the page in tab ${tabId} doesn't respond (a script may be stuck); wait, reload, or navigate elsewhere`,
+    );
   }
 
   /** Detach if attached. Never throws. */

@@ -6,3 +6,4 @@ dist/
 .keys/
 .worktrees/
 .test-profiles/
+e2e/artifacts/

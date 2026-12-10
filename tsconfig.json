@@ -3,5 +3,5 @@
   "compilerOptions": {
     "types": ["node"]
   },
-  "include": ["test", "vitest.config.ts"]
+  "include": ["test", "e2e", "vitest.config.ts", "vitest.e2e.config.ts"]
 }

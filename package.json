@@ -13,7 +13,8 @@
     "build": "npm run build --workspaces --if-present",
     "typecheck": "npm run typecheck --workspaces --if-present && tsc -p tsconfig.json",
     "test": "npm run build && vitest run",
-    "test:unit": "vitest run --project unit"
+    "test:unit": "vitest run --project unit",
+    "e2e": "npm run build && vitest run --config vitest.e2e.config.ts"
   },
   "engines": {
     "node": ">=20"
