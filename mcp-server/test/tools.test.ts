@@ -8,7 +8,7 @@ import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { ErrorCodes, LineDecoder, encodeLine, isRequest, type Request } from "@hermes-chrome-control/shared";
 import { BridgeError, NOT_CONNECTED_MESSAGE, SocketBridge } from "../src/bridge.js";
-import { createMcpServer } from "../src/server.js";
+import { SERVER_VERSION, createMcpServer } from "../src/server.js";
 
 type Reply = { result: unknown } | { error: { code: string; message: string } } | "never";
 
@@ -186,7 +186,7 @@ describe("MCP tools", () => {
     expect(json(await callTool("status"))).toMatchObject({
       connected: true,
       extensionVersion: "9.9.9",
-      serverVersion: "0.1.0",
+      serverVersion: SERVER_VERSION,
     });
     expect(host.received.map((r) => r.method)).toEqual(["ping"]);
   });
