@@ -214,4 +214,22 @@ describe("SiteGuard", () => {
       note: expect.stringMatching(/alert \("hi"\) opened.*dialog tool; the page is blocked/),
     });
   });
+
+  it("checks the page answers before reads and approved actions, not before find or tab tools", async () => {
+    const t = setup();
+    t.raw.set(Methods.Find, async () => (t.calls.push("find"), {}));
+    await t.session.set({ [StorageKeys.SessionDecisions]: { "https://example.com": "once" } });
+    const gated = gateHandlers(t.raw, t.guard, t.tabs, {
+      beforePageWork: async (tabId) => void t.calls.push(`ready ${tabId}`),
+    });
+    for (const m of [Methods.TabsList, Methods.Screenshot, Methods.Find, Methods.Click]) await gated.get(m)!({});
+    expect(t.calls).toEqual(["list", "ready 1", "screenshot", "find", "ready 1", "click"]);
+
+    const failing = gateHandlers(t.raw, t.guard, t.tabs, {
+      beforePageWork: async () => {
+        throw new MethodError(ErrorCodes.PageUnresponsive, "stuck");
+      },
+    });
+    await expect(failing.get(Methods.ReadPage)!({})).rejects.toMatchObject({ code: ErrorCodes.PageUnresponsive });
+  });
 });

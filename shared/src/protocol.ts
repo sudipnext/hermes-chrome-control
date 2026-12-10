@@ -75,6 +75,8 @@ export const ErrorCodes = {
   DialogOpen: "dialog_open",
   /** The js tool's code threw or ran out of time. */
   ScriptError: "script_error",
+  /** The page doesn't answer (a script loops, or a navigation never commits even after stopping it). */
+  PageUnresponsive: "page_unresponsive",
   /** The MCP server gave up waiting for a response. */
   Timeout: "timeout",
 } as const;

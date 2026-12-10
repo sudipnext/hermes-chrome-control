@@ -262,10 +262,8 @@ describe.skipIf(!chromeAvailable)("overlay, Pause and Stop against Chrome", () =
     );
     expect(detachError).toMatch(/not attached/i);
 
-    // Reported once; the agent can carry on when asked to.
-    // End the test's never-answering navigation first: Runtime.evaluate hangs
-    // while a navigation is pending (also before this change).
-    await cdp.send("Page.stopLoading", {}, await cdp.sessionFor(pageUrl));
+    // Reported once; the agent can carry on when asked to. The /hang
+    // navigation is still pending: the screenshot stops it rather than hanging.
     const after = await screenshotPng();
     expect(after.meta.tabId).toBe(tabId);
   });
