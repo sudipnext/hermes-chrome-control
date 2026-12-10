@@ -24,8 +24,11 @@ export interface Driver {
   readonly inputMode: InputMode;
   /** Why input is synthetic, or where trusted input comes from. */
   readonly inputNote?: string;
-  /** Check again how input will reach pages (status). */
-  probeInput?(): Promise<{ inputMode: InputMode; inputNote?: string }>;
+  /**
+   * Check again how input will reach pages (status, popup), waiting at most
+   * `waitMs` for the answer: after that, what's known now.
+   */
+  probeInput?(waitMs: number): Promise<{ inputMode: InputMode; inputNote?: string }>;
   readonly input: InputHandlers;
   readonly reader: ReaderHandlers;
   readonly scripts: ScriptHandlers;

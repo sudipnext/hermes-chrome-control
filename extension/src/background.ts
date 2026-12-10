@@ -28,6 +28,14 @@ import { HERMES_GROUP_COLOR, TabController, type ChromeLike } from "./tabs.js";
 
 /** The glow stays on this long after the last request, so it doesn't flicker between calls. */
 const ACTIVE_LINGER_MS = 3_000;
+/**
+ * Ping (the status tool) waits this long at most for the trusted input check:
+ * a quick answer (session open, nothing listening on localhost) is reported
+ * at once; a slow one doesn't hold the ping up, and a later ping reports it.
+ */
+const PING_INPUT_WAIT_MS = 250;
+/** The popup's wait for the same check. */
+const POPUP_INPUT_WAIT_MS = 1_000;
 
 /** The extension API object: `chrome` in Chrome, `browser` in Firefox (same shape, promise-based). */
 export type ExtensionApi = typeof chrome;
@@ -177,7 +185,7 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
       version: api.runtime.getManifest().version,
       browser: driver.browser,
       inputMode: driver.inputMode,
-      ...(driver.probeInput ? { inputStatus: () => driver.probeInput!() } : {}),
+      ...(driver.probeInput ? { inputStatus: () => driver.probeInput!(PING_INPUT_WAIT_MS) } : {}),
       allowAllSites: () => guard.allowAllSites(),
       tabs,
       input: driver.input,
@@ -244,17 +252,16 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
 
   async function controlStatus(): Promise<ControlStatus> {
     // Firefox: is trusted input (WebDriver BiDi) available? Don't hold the popup up for long.
-    if (driver.probeInput) {
-      await Promise.race([driver.probeInput().catch(() => undefined), new Promise((r) => setTimeout(r, 1_500))]);
-    }
+    const input = driver.probeInput ? await driver.probeInput(POPUP_INPUT_WAIT_MS).catch(() => undefined) : undefined;
+    const inputNote = input ? input.inputNote : driver.inputNote;
     const { tabs: list } = await tabs.list().catch(() => ({ tabs: [] }));
     return {
       connected,
       ...control.state,
       tabs: list.map((t) => ({ id: t.id, title: t.title, url: t.url, attached: driver.isAttached(t.id) })),
       approvals: guard.pending(),
-      inputMode: driver.inputMode,
-      ...(driver.inputNote ? { inputNote: driver.inputNote } : {}),
+      inputMode: input?.inputMode ?? driver.inputMode,
+      ...(inputNote ? { inputNote } : {}),
     };
   }
 
