@@ -1130,8 +1130,19 @@ function keyDefault(target: Element, def: KeyDef, mask: number): void {
         const sel = selection(field);
         if (sel) {
           const len = field.value.length;
-          const pos = def.key === "Home" ? 0 : def.key === "End" ? len : Math.max(0, Math.min(len, (def.key === "ArrowLeft" ? sel[0] - 1 : sel[1] + 1)));
-          field.setSelectionRange(pos, pos);
+          const back = def.key === "Home" || def.key === "ArrowLeft";
+          const pos =
+            def.key === "Home" ? 0 : def.key === "End" ? len : Math.max(0, Math.min(len, back ? sel[0] - 1 : sel[1] + 1));
+          if (mask & MOD.Shift) {
+            // Extend the selection from its other end.
+            if (back) field.setSelectionRange(Math.min(pos, sel[1]), sel[1], "backward");
+            else field.setSelectionRange(sel[0], Math.max(pos, sel[0]), "forward");
+          } else if (sel[0] !== sel[1] && (def.key === "ArrowLeft" || def.key === "ArrowRight")) {
+            const edge = back ? sel[0] : sel[1];
+            field.setSelectionRange(edge, edge);
+          } else {
+            field.setSelectionRange(pos, pos);
+          }
         }
         return;
       }
