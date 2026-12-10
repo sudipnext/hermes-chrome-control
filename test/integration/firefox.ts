@@ -193,10 +193,12 @@ export class TestFirefox {
   }
 
   /** Start Firefox headless with BiDi, then install the add-on temporarily. */
-  async launch(opts: { env?: NodeJS.ProcessEnv; defaultSocket?: boolean } = {}): Promise<void> {
+  async launch(
+    opts: { env?: NodeJS.ProcessEnv; defaultSocket?: boolean; extensionDir?: string; prefs?: Record<string, string | number | boolean>; args?: string[] } = {},
+  ): Promise<void> {
     writeFileSync(
       join(this.profileDir, "user.js"),
-      Object.entries(PREFS)
+      Object.entries({ ...PREFS, ...opts.prefs })
         .map(([k, v]) => `user_pref(${JSON.stringify(k)}, ${JSON.stringify(v)});`)
         .join("\n") + "\n",
     );
@@ -212,7 +214,7 @@ export class TestFirefox {
     if (opts.defaultSocket) delete env.HERMES_CHROME_CONTROL_SOCKET_FIREFOX;
     this.process = spawn(
       firefoxPath,
-      ["--headless", "--no-remote", "--profile", this.profileDir, "--remote-debugging-port", "0", "--window-size", "1280,800", "about:blank"],
+      ["--headless", "--no-remote", "--profile", this.profileDir, "--remote-debugging-port", "0", "--window-size", "1280,800", ...(opts.args ?? []), "about:blank"],
       { env, detached: true, stdio: ["ignore", "pipe", "pipe"] },
     );
     this.process.stdout?.on("data", (d) => (this.output += d));
@@ -228,7 +230,7 @@ export class TestFirefox {
     );
     this.bidi = await Bidi.connect(`${url}/session`);
     await this.bidi.send("session.new", { capabilities: {} });
-    await this.bidi.send("webExtension.install", { extensionData: { type: "path", path: firefoxExtensionDir } });
+    await this.bidi.send("webExtension.install", { extensionData: { type: "path", path: opts.extensionDir ?? firefoxExtensionDir } });
   }
 
   /**

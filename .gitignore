@@ -8,3 +8,4 @@ dist/
 .test-profiles/
 e2e/artifacts/
 dist-release/
+dist-amo/

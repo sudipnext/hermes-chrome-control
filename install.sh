@@ -2,7 +2,7 @@
 # hermes-chrome-control installer for Linux and macOS.
 #
 #   curl -fsSL https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/install.sh | bash
-#   curl -fsSL .../install.sh | bash -s -- --version v0.2.1 --yes
+#   curl -fsSL .../install.sh | bash -s -- --version v0.2.2 --yes
 #
 # Downloads the release tarball, checks it against SHA256SUMS, unpacks it into
 # ${XDG_DATA_HOME:-~/.local/share}/hermes-chrome-control/<version> (with a
@@ -285,7 +285,7 @@ register_hermes() {
   fi
 }
 
-# Opens the signed add-on in Firefox, which asks "Add Hermes Control for Firefox?".
+# Opens the signed add-on in Firefox, which asks "Add Browser Control for Hermes Agent?".
 open_firefox_addon() {
   local url="$1" bin
   [[ $no_open -eq 0 ]] || return 0
@@ -327,7 +327,7 @@ main() {
   while [[ $# -gt 0 ]]; do
     case "$1" in
       --version)
-        [[ $# -ge 2 ]] || die "--version needs a value, e.g. --version v0.2.1"
+        [[ $# -ge 2 ]] || die "--version needs a value, e.g. --version v0.2.2"
         version_arg="$2"
         shift 2
         ;;

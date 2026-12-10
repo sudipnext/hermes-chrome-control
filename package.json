@@ -1,6 +1,6 @@
 {
   "name": "hermes-chrome-control",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -17,6 +17,10 @@
     "test:unit": "vitest run --project unit",
     "e2e": "npm run build && vitest run --config vitest.e2e.config.ts",
     "e2e:firefox": "npm run build && vitest run --config vitest.e2e.config.ts e2e/presenton-firefox.test.ts",
+    "build:amo": "npm run build:amo --workspace extension",
+    "lint:amo": "npm run build:amo && npx --yes web-ext@10.9.0 lint --source-dir extension/dist/firefox-amo",
+    "amo:submit": "node scripts/amo-submit.mjs",
+    "amo:screenshots": "npm run build && AMO_SCREENSHOTS=1 vitest run --config vitest.e2e.config.ts e2e/amo-screenshots.test.ts",
     "release": "node scripts/release.mjs",
     "icons": "node scripts/icons.mjs"
   },
