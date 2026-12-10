@@ -13,14 +13,16 @@ const dist = join(root, "dist");
 const GECKO_ID = "hermes-chrome-control@sudipnext.github.io";
 /** tabGroups (title, colour) arrived in Firefox 139. */
 const FIREFOX_MIN_VERSION = "139.0";
+/** Written by `npm run release -- --sign-firefox` and attached to every release. */
+const FIREFOX_UPDATE_URL = "https://github.com/sudipnext/hermes-chrome-control/releases/latest/download/updates.json";
 
 /** The Firefox manifest, derived from the Chrome one so the two can't drift. */
 export function firefoxManifest(chrome) {
   const { key: _key, minimum_chrome_version: _min, background: _bg, ...rest } = chrome;
   return {
     ...rest,
-    name: chrome.name.replace("Chrome Control", "Firefox Control"),
-    action: { ...chrome.action, default_title: chrome.action.default_title.replace("Chrome Control", "Firefox Control") },
+    name: chrome.name.replace("Chrome Control", "Control for Firefox"),
+    action: { ...chrome.action, default_title: chrome.action.default_title.replace("Chrome Control", "Control for Firefox") },
     // No chrome.debugger in Firefox.
     permissions: chrome.permissions.filter((p) => p !== "debugger"),
     background: { scripts: ["background.js"] },
@@ -30,6 +32,8 @@ export function firefoxManifest(chrome) {
         strict_min_version: FIREFOX_MIN_VERSION,
         // Nothing leaves the machine except to the local native host.
         data_collection_permissions: { required: ["none"] },
+        // The signed add-on updates itself from the latest GitHub Release.
+        update_url: FIREFOX_UPDATE_URL,
       },
     },
   };

@@ -191,7 +191,7 @@ export async function checkConnections(opts: DoctorOptions): Promise<Check[]> {
       checks = checks.map((c) => ({
         ...c,
         name: `${c.name} (${label})`,
-        ...(c.fix ? { fix: c.fix.replace(/open Chrome.*$/, `open ${label} and check about:addons: Hermes Firefox Control must be installed and enabled`) } : {}),
+        ...(c.fix ? { fix: c.fix.replace(/open Chrome.*$/, `open ${label} and check about:addons: Hermes Control for Firefox must be installed and enabled`) } : {}),
       }));
     }
     // Firefox not running is fine when Chrome is (and the other way round).
