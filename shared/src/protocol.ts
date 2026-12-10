@@ -114,6 +114,8 @@ export const ErrorCodes = {
   ScriptError: "script_error",
   /** The page doesn't answer (a script loops, or a navigation never commits even after stopping it). */
   PageUnresponsive: "page_unresponsive",
+  /** A screenshot of a tab that isn't showing (background tab, minimized or covered window). */
+  TabHidden: "tab_hidden",
   /** The MCP server gave up waiting for a response. */
   Timeout: "timeout",
   /** The tool exists, but the Firefox extension can't do it yet. */

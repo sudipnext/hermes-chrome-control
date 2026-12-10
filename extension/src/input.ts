@@ -36,6 +36,7 @@ import {
 } from "@hermes-chrome-control/shared";
 import type { DebuggerSessions } from "./debugger.js";
 import { imageDimensions } from "./image-size.js";
+import { processImage, type ImageProcessor } from "./screenshot-image.js";
 
 export interface TabResolver {
   resolveTab(tabId: unknown): Promise<{ id?: number }>;
@@ -64,11 +65,18 @@ export interface InputControllerOptions {
   passOverlay?: (tabId: number) => Promise<() => void>;
   /** Long-side limit for screenshots (default 1568). */
   maxScreenshotSide?: number;
+  /** How long Page.captureScreenshot may take before the tab counts as hidden (default 8 s). */
+  captureTimeoutMs?: number;
+  /** Crops, scales and encodes the captured PNG (default: OffscreenCanvas). */
+  processImage?: ImageProcessor;
 }
 
 interface LayoutMetrics {
-  cssVisualViewport: { pageX: number; pageY: number; clientWidth: number; clientHeight: number };
+  cssVisualViewport: { clientWidth: number; clientHeight: number };
 }
+
+/** What measure() reads from the page. */
+const VIEW_EXPRESSION = "({ dpr: window.devicePixelRatio, visibility: document.visibilityState })";
 
 const BUTTON_BITS: Record<MouseButton, number> = { left: 1, right: 2, middle: 4 };
 const DEFAULT_DRAG_STEPS = 10;
@@ -80,6 +88,11 @@ const MAX_TEXT_LENGTH = 100_000;
  * attaching wait for the viewport size to settle first.
  */
 const SETTLE_AFTER_ATTACH_MS = 500;
+/**
+ * Chrome only finishes a capture once the tab produces a frame, which a tab
+ * in a covered or minimized window may never do.
+ */
+const CAPTURE_TIMEOUT_MS = 8_000;
 
 /**
  * Runs in the page: the focused element, looking through shadow roots and
@@ -105,6 +118,15 @@ export function sensitiveFieldError(reason: string): MethodError {
   return new MethodError(
     ErrorCodes.SensitiveField,
     `refusing to type into ${reason}: ask the user to fill this field themselves`,
+  );
+}
+
+/** The error for screenshotting a tab Chrome isn't drawing. */
+export function tabHiddenError(tabId: number): MethodError {
+  return new MethodError(
+    ErrorCodes.TabHidden,
+    `tab ${tabId} isn't visible (a background tab, or its window is minimized or covered), so Chrome can't ` +
+      `screenshot it; ask the user to bring the tab to the front, or use read_page / get_text, which work in the background`,
   );
 }
 
@@ -140,18 +162,20 @@ export class InputController {
     return tab.id!;
   }
 
-  /** Current viewport, DPR and the screenshot plan for it. */
-  private async measure(tabId: number): Promise<{ geometry: ScreenGeometry; pageX: number; pageY: number }> {
+  /** Current viewport, DPR, the screenshot plan for it, and whether the tab is showing. */
+  private async measure(tabId: number): Promise<{ geometry: ScreenGeometry; visible: boolean }> {
     const metrics = await this.sessions.send<LayoutMetrics>(tabId, "Page.getLayoutMetrics");
     const vv = metrics.cssVisualViewport;
-    const evaluated = await this.sessions.send<{ result?: { value?: unknown } }>(tabId, "Runtime.evaluate", {
-      expression: "window.devicePixelRatio",
-      returnByValue: true,
-    });
-    const dpr = typeof evaluated.result?.value === "number" ? evaluated.result.value : 1;
+    const evaluated = await this.sessions.send<{ result?: { value?: { dpr?: unknown; visibility?: unknown } } }>(
+      tabId,
+      "Runtime.evaluate",
+      { expression: VIEW_EXPRESSION, returnByValue: true },
+    );
+    const value = evaluated.result?.value;
+    const dpr = typeof value?.dpr === "number" ? value.dpr : 1;
     const plan = planScreenshot(vv.clientWidth, vv.clientHeight, dpr, this.maxSide);
     const { width: _w, height: _h, ...geometry } = plan;
-    return { geometry, pageX: vv.pageX, pageY: vv.pageY };
+    return { geometry, visible: value?.visibility !== "hidden" };
   }
 
   /** measure(), but first let a just-attached session's viewport settle. */
@@ -171,24 +195,67 @@ export class InputController {
     return geometry;
   }
 
+  /**
+   * The viewport as a PNG at device pixels. No clip, no captureBeyondViewport:
+   * either makes Chrome emulate a device and resize the tab's view until the
+   * capture completes, which the user sees (and which sticks if the tab never
+   * draws a frame).
+   */
+  private async captureViewport(tabId: number): Promise<string> {
+    const shot = this.sessions.send<{ data: string }>(tabId, "Page.captureScreenshot", {
+      format: "png",
+      fromSurface: true,
+    });
+    shot.catch(() => {});
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(tabHiddenError(tabId)), this.options.captureTimeoutMs ?? CAPTURE_TIMEOUT_MS);
+    });
+    try {
+      return (await Promise.race([shot, timeout])).data;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * Capture the viewport, crop it to `css` (CSS px from the viewport's
+   * top-left) and scale that to `scale` image px per CSS px.
+   */
   private async capture(
     tabId: number,
     format: ImageFormat,
     quality: number,
-    clip: Rect & { scale: number },
+    dpr: number,
+    css: Rect,
+    scale: number,
   ): Promise<{ data: string; width: number; height: number }> {
-    const params: Record<string, unknown> = { format, clip, fromSurface: true };
-    if (format === "jpeg") params.quality = quality;
     const restore = (await this.options.hideOverlay?.(tabId).catch(() => undefined)) ?? (() => {});
-    let data: string;
+    let png: string;
     try {
-      ({ data } = await this.sessions.send<{ data: string }>(tabId, "Page.captureScreenshot", params));
+      png = await this.captureViewport(tabId);
     } finally {
       restore();
     }
-    const size = imageDimensions(data);
+    const size = imageDimensions(png);
     if (!size) throw new MethodError(ErrorCodes.Internal, "Chrome returned an unreadable screenshot");
-    return { data, ...size };
+    // The capture includes the scrollbars; the CSS viewport doesn't.
+    const x0 = clamp(Math.round(css.x * dpr), 0, size.width);
+    const y0 = clamp(Math.round(css.y * dpr), 0, size.height);
+    const x1 = clamp(Math.round((css.x + css.width) * dpr), 0, size.width);
+    const y1 = clamp(Math.round((css.y + css.height) * dpr), 0, size.height);
+    const crop = { x: x0, y: y0, width: x1 - x0, height: y1 - y0 };
+    if (crop.width <= 0 || crop.height <= 0) {
+      throw new MethodError(ErrorCodes.Internal, `Chrome's ${size.width}x${size.height} screenshot doesn't cover the viewport`);
+    }
+    const width = Math.max(1, Math.round(css.width * scale));
+    const height = Math.max(1, Math.round(css.height * scale));
+    const whole = crop.width === size.width && crop.height === size.height;
+    if (format === "png" && whole && width === size.width && height === size.height) {
+      return { data: png, width, height };
+    }
+    const data = await (this.options.processImage ?? processImage)({ png, crop, width, height, format, quality });
+    return { data, width, height };
   }
 
   async screenshot(params: unknown): Promise<ScreenshotResult> {
@@ -198,22 +265,23 @@ export class InputController {
     const quality = p.quality === undefined ? 80 : Math.round(finite(p.quality, "quality"));
     if (quality < 1 || quality > 100) throw invalid("quality must be between 1 and 100");
     const tabId = await this.tabId(p);
-    const { geometry: measured, pageX, pageY } = await this.settledMeasure(tabId);
+    const { geometry: measured, visible } = await this.settledMeasure(tabId);
+    // Never activate or focus anything for a screenshot: the user is watching.
+    if (!visible) throw tabHiddenError(tabId);
     const dpr = measured.devicePixelRatio;
 
     if (p.region === undefined) {
       const cssWidth = measured.cssWidth;
       const cssHeight = measured.cssHeight;
-      // clip.scale multiplies the device-pixel output.
-      const shot = await this.capture(tabId, format, quality, {
-        x: pageX,
-        y: pageY,
-        width: cssWidth,
-        height: cssHeight,
-        scale: measured.downscale,
-      });
-      // Use the size Chrome actually produced, so the mapping is exact even if
-      // its scaling differs from the plan (rounding, zoom).
+      const shot = await this.capture(
+        tabId,
+        format,
+        quality,
+        dpr,
+        { x: 0, y: 0, width: cssWidth, height: cssHeight },
+        dpr * measured.downscale,
+      );
+      // Map with the size actually produced, so rounding can't skew clicks.
       const geometry: ScreenGeometry = {
         ...measured,
         downscale: shot.width / (cssWidth * dpr),
@@ -243,13 +311,7 @@ export class InputController {
       throw invalid(`region lies outside the screenshot (${width}x${height})`);
     }
     const scale = regionScale(css.width, css.height, dpr, this.maxSide);
-    const shot = await this.capture(tabId, format, quality, {
-      x: pageX + css.x,
-      y: pageY + css.y,
-      width: css.width,
-      height: css.height,
-      scale: scale / dpr,
-    });
+    const shot = await this.capture(tabId, format, quality, dpr, css, scale);
     return {
       tabId,
       data: shot.data,
@@ -465,6 +527,10 @@ export class InputController {
 
 function round2(v: number): number {
   return Math.round(v * 100) / 100;
+}
+
+function clamp(v: number, lo: number, hi: number): number {
+  return Math.min(hi, Math.max(lo, v));
 }
 
 function round4(v: number): number {
