@@ -6,7 +6,7 @@ import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { afterEach, describe, expect, it } from "vitest";
 import { ErrorCodes, Events, LineDecoder, encodeLine, isRequest, type Request } from "@hermes-chrome-control/shared";
-import { BridgeError, NOT_CONNECTED_MESSAGE } from "../src/bridge.js";
+import { BridgeError, NOT_CONNECTED_MESSAGE, connectUnixSocket, notConnectedMessage } from "../src/bridge.js";
 import { BrowserRouter, NO_BROWSER_MESSAGE } from "../src/router.js";
 import { createMcpServer } from "../src/server.js";
 
@@ -177,5 +177,48 @@ describe("BrowserRouter.single", () => {
     cleanup.push(() => router.close());
     expect(router.browsers).toEqual(["chrome"]);
     expect(await router.request("tabs.list")).toMatchObject({ from: "chrome" });
+  });
+});
+
+describe("error messages name the browser", () => {
+  it("says Firefox when the Firefox extension times out, disconnects or isn't there", async () => {
+    let server: Duplex | null = null;
+    const router = new BrowserRouter({
+      sockets: [{ browser: "firefox", path: "/run/firefox.sock" }],
+      requestTimeoutMs: 30,
+      // A host that takes requests and never answers.
+      connect: async () => {
+        const [client, other] = duplexPair();
+        server = other;
+        other.resume();
+        return client;
+      },
+    });
+    cleanup.push(() => router.close());
+    await expect(router.request("ping")).rejects.toThrow("no response to ping from the Firefox extension within 30 ms");
+    const pending = router.request("tabs.list");
+    server!.end();
+    await expect(pending).rejects.toThrow(
+      "Firefox extension disconnected (Firefox closed or the extension was reloaded); retry once it is back",
+    );
+    expect(notConnectedMessage("firefox")).toBe("Firefox extension not connected: open Firefox with the Hermes extension enabled");
+    await expect(connectUnixSocket("/nonexistent/hermes-firefox.sock", 1_000, "firefox")).rejects.toThrow(
+      notConnectedMessage("firefox"),
+    );
+  });
+
+  it("still says Chrome for Chrome", async () => {
+    const router = new BrowserRouter({
+      sockets: [{ browser: "chrome", path: "/run/chrome.sock" }],
+      requestTimeoutMs: 30,
+      connect: async () => {
+        const [client, other] = duplexPair();
+        other.resume();
+        return client;
+      },
+    });
+    cleanup.push(() => router.close());
+    await expect(router.request("ping")).rejects.toThrow("no response to ping from the Chrome extension within 30 ms");
+    expect(NOT_CONNECTED_MESSAGE).toBe(notConnectedMessage("chrome"));
   });
 });

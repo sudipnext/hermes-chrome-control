@@ -227,7 +227,7 @@ export async function checkConnection(opts: DoctorOptions, browser: BrowserName 
     },
     { name: "extension", status: "fail", detail: "not connected (the native host is not running)" },
   ];
-  const bridge = new SocketBridge({ socketPath: opts.socketPath, connect: opts.connect });
+  const bridge = new SocketBridge({ socketPath: opts.socketPath, connect: opts.connect, browser });
   try {
     const result = await bridge.request<{ version?: string }>("ping", undefined, { timeoutMs: opts.pingTimeoutMs ?? 5_000 });
     const running = result?.version;
@@ -264,7 +264,10 @@ export async function checkConnection(opts: DoctorOptions, browser: BrowserName 
         name: "extension",
         status: "fail",
         detail: `did not answer ping: ${(err as Error).message}`,
-        fix: "reload the extension at chrome://extensions, or restart Chrome",
+        fix:
+          browser === "chrome"
+            ? "reload the extension at chrome://extensions, or restart Chrome"
+            : `turn the add-on off and on again in about:addons, or restart ${BROWSER_LABELS[browser]}`,
       },
     ];
   } finally {
