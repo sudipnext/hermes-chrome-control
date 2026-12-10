@@ -135,6 +135,10 @@ describe("AMO submission plan (amo-submit.mjs --dry-run)", () => {
     expect(plan.privacyPolicy).toMatch(/collects no data/);
     expect(plan.approvalNotes).toContain("npm run build:amo");
     expect(plan.approvalNotes).toContain("extension/dist/firefox-amo/");
+    // AMO rejects longer approval notes with HTTP 400 (seen on the first v0.2.2 submission).
+    expect([...plan.approvalNotes].length).toBeLessThanOrEqual(3000);
+    expect(plan.approvalNotes).toContain("docs/amo/reviewer-guide.md");
+    expect(existsSync(join(repoRoot, "docs/amo/reviewer-guide.md"))).toBe(true);
   });
 
   it("uploads the committed screenshots with captions", () => {
