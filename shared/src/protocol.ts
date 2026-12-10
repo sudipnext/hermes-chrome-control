@@ -1,0 +1,99 @@
+// Message protocol shared by the extension, the native host and the MCP server.
+//
+// The same three shapes travel over both hops:
+//   socket client (mcp-server) ⇄ native-host  — newline-delimited JSON
+//   native-host ⇄ extension                    — Chrome native messaging frames
+
+/** Name Chrome uses to find the native host manifest. */
+export const NATIVE_HOST_NAME = "com.sudipnext.hermes_chrome_control";
+
+/** Socket file name under $XDG_RUNTIME_DIR. */
+export const SOCKET_FILE_NAME = "hermes-chrome-control.sock";
+
+export type RequestId = string | number;
+
+export interface Request<P = unknown> {
+  id: RequestId;
+  method: string;
+  params?: P;
+}
+
+export interface ProtocolError {
+  /** Stable machine-readable code, e.g. "method_not_found". */
+  code: string;
+  message: string;
+  data?: unknown;
+}
+
+export interface SuccessResponse<R = unknown> {
+  id: RequestId;
+  result: R;
+}
+
+export interface ErrorResponse {
+  id: RequestId;
+  error: ProtocolError;
+}
+
+export type Response<R = unknown> = SuccessResponse<R> | ErrorResponse;
+
+export interface Event<D = unknown> {
+  event: string;
+  data?: D;
+}
+
+export type Message = Request | Response | Event;
+
+/** Error codes used across the pipeline. */
+export const ErrorCodes = {
+  MethodNotFound: "method_not_found",
+  InvalidRequest: "invalid_request",
+  Internal: "internal_error",
+  ExtensionDisconnected: "extension_disconnected",
+  MessageTooLarge: "message_too_large",
+} as const;
+
+export interface PingResult {
+  pong: true;
+  version: string;
+}
+
+function isObject(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function isRequestId(value: unknown): value is RequestId {
+  return typeof value === "string" || (typeof value === "number" && Number.isFinite(value));
+}
+
+export function isRequest(value: unknown): value is Request {
+  return isObject(value) && isRequestId(value.id) && typeof value.method === "string";
+}
+
+export function isResponse(value: unknown): value is Response {
+  return (
+    isObject(value) &&
+    isRequestId(value.id) &&
+    !("method" in value) &&
+    ("result" in value || isObject(value.error))
+  );
+}
+
+export function isEvent(value: unknown): value is Event {
+  return isObject(value) && typeof value.event === "string" && !("id" in value);
+}
+
+export function isErrorResponse(value: Response): value is ErrorResponse {
+  return "error" in value;
+}
+
+export function errorResponse(
+  id: RequestId,
+  code: string,
+  message: string,
+  data?: unknown,
+): ErrorResponse {
+  const error: ProtocolError = { code, message };
+  if (data !== undefined) error.data = data;
+  return { id, error };
+}
