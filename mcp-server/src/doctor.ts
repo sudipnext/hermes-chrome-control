@@ -214,6 +214,16 @@ export async function checkConnections(opts: DoctorOptions): Promise<Check[]> {
   });
 }
 
+/**
+ * Whether two versions are the same release: the first three parts match.
+ * The addons.mozilla.org copy of release x.y.z is x.y.z.N (AMO version
+ * numbers are unique across channels, and x.y.z is the self-hosted add-on).
+ */
+export function sameRelease(a: string, b: string): boolean {
+  const release = (v: string) => v.split(".").slice(0, 3).join(".");
+  return release(a) === release(b);
+}
+
 /** The host listens only while the extension holds its native port, so a reachable socket means a connected extension. */
 export async function checkConnection(opts: DoctorOptions, browser: BrowserName = "chrome"): Promise<Check[]> {
   const notRunning: Check[] = [
@@ -233,7 +243,7 @@ export async function checkConnection(opts: DoctorOptions, browser: BrowserName 
     const running = result?.version;
     // The browser keeps running the extension it loaded until it's reloaded,
     // so after an update the files on disk are newer than what's connected.
-    const stale = Boolean(running && opts.installedVersion && running !== opts.installedVersion);
+    const stale = Boolean(running && opts.installedVersion && !sameRelease(running, opts.installedVersion));
     return [
       { name: "socket", status: "ok", detail: opts.socketPath },
       stale

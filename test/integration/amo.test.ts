@@ -30,11 +30,18 @@ describe("Firefox builds", () => {
       const m = readManifest(dir);
       expect(m.name).toBe(NAME);
       expect(m.action.default_title).toBe(NAME);
-      expect(m.version).toBe(version);
       expect(m.description.length).toBeLessThanOrEqual(132);
       expect(readFileSync(join(dist, dir, "popup.html"), "utf8")).toContain(`<title>${NAME}</title>`);
     }
     expect(readManifest("chrome").name).toBe("Hermes Chrome Control");
+  });
+
+  it("versions the listed build x.y.z.1 and keeps x.y.z for the self-hosted and Chrome builds", () => {
+    // AMO version numbers are unique across channels; release.yml signs x.y.z unlisted.
+    expect(version).toMatch(/^\d+\.\d+\.\d+$/);
+    expect(readManifest("firefox").version).toBe(version);
+    expect(readManifest("chrome").version).toBe(version);
+    expect(readManifest("firefox-amo").version).toBe(`${version}.1`);
   });
 
   it("keeps update_url in the self-hosted build only", () => {
@@ -58,12 +65,30 @@ describe("Firefox builds", () => {
     }
     expect(listed.sort()).toEqual(files(join(dist, "firefox")).filter((f) => !f.endsWith(".map")).sort());
   });
+
+  it("takes the listed revision from AMO_LISTED_REVISION and refuses a bad one", () => {
+    const build = (revision: string) =>
+      execFileSync(process.execPath, [join(repoRoot, "extension/build.mjs"), "--amo-listed"], {
+        stdio: "pipe",
+        env: { ...process.env, AMO_LISTED_REVISION: revision },
+      });
+    try {
+      build("2");
+      expect(readManifest("firefox-amo").version).toBe(`${version}.2`);
+      expect(() => build("0")).toThrow(/listed revision must be an integer 1-999/);
+      expect(() => build("1.5")).toThrow(/listed revision must be an integer 1-999/);
+    } finally {
+      build("1");
+    }
+    expect(readManifest("firefox-amo").version).toBe(`${version}.1`);
+  });
 });
 
 describe("AMO submission plan (amo-submit.mjs --dry-run)", () => {
   const out = mkdtempSync(join(tmpdir(), "hcc-amo-"));
   let plan: {
     guid: string;
+    release: string;
     version: string;
     xpi: string;
     sourceZip: string;
@@ -80,13 +105,16 @@ describe("AMO submission plan (amo-submit.mjs --dry-run)", () => {
   });
   afterAll(() => rmSync(out, { recursive: true, force: true }));
 
-  it("submits this version of the listed build", () => {
+  it("submits this release's listed build as x.y.z.1", () => {
     expect(plan.guid).toBe("hermes-chrome-control@sudipnext.github.io");
-    expect(plan.version).toBe(version);
+    expect(plan.release).toBe(version);
+    expect(plan.version).toBe(`${version}.1`);
+    expect(plan.xpi).toMatch(new RegExp(`firefox-amo-${version.replaceAll(".", "\\.")}\\.1\\.xpi$`));
     const listing = execFileSync("unzip", ["-Z1", plan.xpi], { encoding: "utf8" }).trim().split("\n").filter((f) => !f.endsWith("/"));
     expect(listing.sort()).toEqual(files(join(dist, "firefox-amo")).sort());
     const zipped = JSON.parse(execFileSync("unzip", ["-p", plan.xpi, "manifest.json"], { encoding: "utf8" }));
     expect(zipped.browser_specific_settings.gecko).not.toHaveProperty("update_url");
+    expect(zipped.version).toBe(`${version}.1`);
     expect(existsSync(plan.sourceZip)).toBe(true);
     expect(execFileSync("unzip", ["-Z1", plan.sourceZip], { encoding: "utf8" })).toContain(`hermes-chrome-control-${version}/extension/build.mjs`);
   });

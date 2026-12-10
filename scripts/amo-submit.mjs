@@ -15,6 +15,11 @@
 //   6. print the version's review status and what is left to do by hand
 //      (also to $GITHUB_STEP_SUMMARY)
 //
+// The listed version is the release's x.y.z plus a 4th part, the listed
+// revision (0.2.2 -> 0.2.2.1; AMO_LISTED_REVISION=N to resubmit a release):
+// AMO version numbers are unique across channels, and release.yml already
+// signs x.y.z as the unlisted (self-hosted) add-on.
+//
 // A listed version is signed only after Mozilla reviews it, so "awaiting
 // review" is success. Running it again for a version that is already on AMO
 // skips the upload and only updates the listing.
@@ -27,6 +32,7 @@ import { createHmac, randomUUID } from "node:crypto";
 import { appendFileSync, existsSync, mkdirSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { basename, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { amoListedVersion } from "../extension/build.mjs";
 
 const repoRoot = resolve(import.meta.dirname, "..");
 const AMO_SITE = process.env.AMO_BASE_URL ?? "https://addons.mozilla.org";
@@ -149,7 +155,8 @@ async function main() {
       "source-ref": { type: "string", default: "HEAD" },
     },
   });
-  const version = readVersion();
+  const release = readVersion();
+  const version = amoListedVersion(release, process.env.AMO_LISTED_REVISION || 1);
   const listing = loadListing();
   const outDir = resolve(values.out);
   const summaryLines = [];
@@ -163,16 +170,16 @@ async function main() {
   const addonDir = join(repoRoot, "extension/dist/firefox-amo");
   const manifest = JSON.parse(readFileSync(join(addonDir, "manifest.json"), "utf8"));
   if (manifest.browser_specific_settings?.gecko?.update_url) throw new Error(`${addonDir} has an update_url; AMO rejects it in listed versions`);
-  if (manifest.version !== version) throw new Error(`${addonDir} is version ${manifest.version}, expected ${version}; rebuild`);
+  if (manifest.version !== version) throw new Error(`${addonDir} is version ${manifest.version}, expected ${version}; rebuild (with the same AMO_LISTED_REVISION)`);
   if (manifest.name !== listing.name) throw new Error(`manifest name "${manifest.name}" != listing name "${listing.name}"`);
   const guid = manifest.browser_specific_settings.gecko.id;
 
   rmSync(outDir, { recursive: true, force: true });
   mkdirSync(outDir, { recursive: true });
   const xpi = join(outDir, `hermes-chrome-control-firefox-amo-${version}.xpi`);
-  const sourceZip = join(outDir, `hermes-chrome-control-source-${version}.zip`);
+  const sourceZip = join(outDir, `hermes-chrome-control-source-${release}.zip`);
   execFileSync("zip", ["-qrX", xpi, "."], { cwd: addonDir });
-  execFileSync("git", ["archive", "--format=zip", `--prefix=hermes-chrome-control-${version}/`, "-o", sourceZip, values["source-ref"]], { cwd: repoRoot });
+  execFileSync("git", ["archive", "--format=zip", `--prefix=hermes-chrome-control-${release}/`, "-o", sourceZip, values["source-ref"]], { cwd: repoRoot });
   console.log(`add-on ${xpi} (${statSync(xpi).size} bytes), source ${sourceZip} (${statSync(sourceZip).size} bytes)`);
 
   const metadata = {
@@ -186,7 +193,7 @@ async function main() {
   };
   if (values["dry-run"]) {
     const { approvalNotes, privacyPolicy, screenshots } = listing;
-    const plan = { guid, version, xpi, sourceZip, manifest, metadata, license: listing.license, approvalNotes, privacyPolicy, screenshots };
+    const plan = { guid, release, version, xpi, sourceZip, manifest, metadata, license: listing.license, approvalNotes, privacyPolicy, screenshots };
     writeFileSync(join(outDir, "dry-run.json"), `${JSON.stringify(plan, null, 2)}\n`);
     console.log(JSON.stringify(plan, null, 2));
     return;
@@ -268,9 +275,10 @@ async function main() {
   let current = versions.results.find((v) => v.version === version);
   let blocked;
   if (current && current.channel !== "listed") {
-    // AMO version numbers are unique across channels: release.yml signs every
-    // release version as unlisted (self-hosted).
-    blocked = `Version ${version} is already on AMO in the ${current.channel} channel (id ${current.id}), and AMO version numbers are unique across channels, so it can't be uploaded as listed. Nothing was submitted.`;
+    // AMO version numbers are unique across channels. release.yml signs x.y.z
+    // (unlisted) and listed versions are x.y.z.N, so this takes a manual upload
+    // of x.y.z.N as unlisted; a higher revision gets past it.
+    blocked = `Version ${version} is already on AMO in the ${current.channel} channel (id ${current.id}), and AMO version numbers are unique across channels, so it can't be uploaded as listed. Nothing was submitted. Run again with a higher listed revision (AMO_LISTED_REVISION / the workflow's revision input).`;
     say(blocked);
   } else if (current) {
     say(`Version ${version} is already on AMO (listed, id ${current.id}): skipping the upload.`);
@@ -333,7 +341,7 @@ async function main() {
     for (const m of manual) say(`- ${m}`);
   }
   if (process.env.GITHUB_STEP_SUMMARY) {
-    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## AMO listed submission ${version}\n\n${summaryLines.join("\n\n")}\n`);
+    appendFileSync(process.env.GITHUB_STEP_SUMMARY, `## AMO listed submission ${version} (release ${release})\n\n${summaryLines.join("\n\n")}\n`);
   }
   if (blocked) throw new Error(blocked);
 }

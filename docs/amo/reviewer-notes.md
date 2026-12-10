@@ -13,6 +13,8 @@ Requirements: Linux or macOS, Node.js 22 (any 20+ works; we build with 22) and n
 
 The output folder `extension/dist/firefox-amo/` is exactly the contents of the submitted .xpi (same files, byte for byte: manifest.json, background.js, overlay.js, dom-agent.js, popup.html, popup.js, icons/). The sources are in `extension/src/` and `extension/popup/`, plus `shared/src/` (message types shared with the native host).
 
+Version numbers: the source zip is release `vX.Y.Z`, and the listed add-on is `X.Y.Z.N` (e.g. release v0.2.2 is listed version 0.2.2.1). The project also signs X.Y.Z itself as an unlisted (self-hosted) add-on for its GitHub installs, and AMO version numbers are unique across channels, so the listed copy adds a 4th part, the listed revision. `npm run build:amo` writes revision 1; if the submitted version ends in a higher N (a resubmission of the same release), build it with `AMO_LISTED_REVISION=N npm run build:amo`. The revision is the only difference it makes.
+
 ## Permissions
 
 - nativeMessaging: the only channel to Hermes. The add-on connects to the native host `com.sudipnext.hermes_chrome_control` that the installer registers; the host relays requests from the user's Hermes Agent over a local Unix socket (mode 0600).
@@ -36,7 +38,7 @@ Without the native host the add-on does nothing, and the toolbar popup shows "Di
 
    `--no-open` stops it from opening the project's self-hosted copy of the add-on in Firefox (it has the same add-on ID), `--no-hermes` skips registering with Hermes Agent.
 2. Load the submitted add-on (about:debugging, This Firefox, Load Temporary Add-on, its manifest.json or the .xpi) and allow it to access all sites in about:addons if Firefox asks.
-3. Run `~/.local/bin/hermes-chrome-control doctor`. With Firefox running, its "extension (Firefox)" check reads "connected, version ...", and the toolbar popup shows "Connected".
+3. Run `~/.local/bin/hermes-chrome-control doctor`. With Firefox running, its "extension (Firefox)" check reads "connected, version X.Y.Z.N" (the installer's host is X.Y.Z; doctor counts that as the same release), and the toolbar popup shows "Connected".
 4. Drive it without Hermes Agent through the MCP server it ships, with the MCP Inspector:
 
        npx @modelcontextprotocol/inspector node ~/.local/share/hermes-chrome-control/current/mcp-server.js

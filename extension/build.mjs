@@ -5,7 +5,11 @@
 //   dist/firefox-amo/  `node build.mjs --amo-listed` only: the same add-on for
 //                      the addons.mozilla.org listing (no update_url, which AMO
 //                      rejects in listed versions; no source maps, so the folder
-//                      is exactly what goes into the uploaded .xpi)
+//                      is exactly what goes into the uploaded .xpi). Its
+//                      version has a 4th part, the listed revision (0.2.2 ->
+//                      0.2.2.1; AMO_LISTED_REVISION=N for a resubmission):
+//                      AMO version numbers are unique across channels, and the
+//                      release's x.y.z is already the signed unlisted add-on
 import { cp, mkdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,14 +31,28 @@ const FIREFOX_DESCRIPTION = 'Lets Hermes Agent drive Firefox, in the "Hermes" ta
 const HOMEPAGE = "https://github.com/sudipnext/hermes-chrome-control";
 
 /**
+ * The listed (addons.mozilla.org) version of release `version`: x.y.z.N. AMO
+ * version numbers are unique across channels and release.yml signs x.y.z as
+ * the unlisted (self-hosted) add-on, so the listed one takes a 4th part, the
+ * listed revision: 1, or 2+ to resubmit the same release.
+ */
+export function amoListedVersion(version, revision = 1) {
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error(`expected an x.y.z release version, got "${version}"`);
+  const n = Number(revision);
+  if (!Number.isInteger(n) || n < 1 || n > 999) throw new Error(`the listed revision must be an integer 1-999, got "${revision}"`);
+  return `${version}.${n}`;
+}
+
+/**
  * The Firefox manifest, derived from the Chrome one so the two can't drift.
  * `listed: true` is the addons.mozilla.org build: AMO updates listed add-ons
- * itself and rejects an update_url.
+ * itself and rejects an update_url, and the version gets the listed revision.
  */
-export function firefoxManifest(chrome, { listed = false } = {}) {
+export function firefoxManifest(chrome, { listed = false, revision = 1 } = {}) {
   const { key: _key, minimum_chrome_version: _min, background: _bg, ...rest } = chrome;
   return {
     ...rest,
+    version: listed ? amoListedVersion(chrome.version, revision) : chrome.version,
     name: FIREFOX_NAME,
     description: FIREFOX_DESCRIPTION,
     homepage_url: HOMEPAGE,
@@ -93,7 +111,7 @@ async function build(variant) {
       : []),
   ]);
   const manifest = JSON.parse(await readFile(join(root, "manifest.json"), "utf8"));
-  const out = browser === "chrome" ? manifest : firefoxManifest(manifest, { listed });
+  const out = browser === "chrome" ? manifest : firefoxManifest(manifest, { listed, revision: process.env.AMO_LISTED_REVISION || 1 });
   await writeFile(join(outdir, "manifest.json"), `${JSON.stringify(out, null, 2)}\n`);
   const popup = await readFile(join(root, "popup/popup.html"), "utf8");
   await writeFile(join(outdir, "popup.html"), browser === "chrome" ? popup : popup.replace(/<title>[^<]*<\/title>/, `<title>${FIREFOX_NAME}</title>`));

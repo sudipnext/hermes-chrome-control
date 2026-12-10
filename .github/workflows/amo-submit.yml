@@ -6,11 +6,16 @@ name: AMO listed submission
 # Mozilla reviews listed versions before signing them, so the job ends with
 # the version "awaiting review"; the job summary has its status and links.
 # release.yml keeps signing the self-hosted (unlisted) add-on for GitHub
-# installs. AMO version numbers are unique across channels, and both channels
-# use the package version, so release.yml must run first (or the unlisted
-# signing finds the version taken).
+# installs as x.y.z. AMO version numbers are unique across channels, so the
+# listed version is x.y.z.N with N the `revision` input (default 1; raise it
+# to resubmit the same release after a rejection), e.g. 0.2.2.1.
 on:
   workflow_dispatch:
+    inputs:
+      revision:
+        description: "Listed revision N: the AMO version is x.y.z.N"
+        required: false
+        default: "1"
 
 permissions:
   contents: read
@@ -23,6 +28,8 @@ jobs:
   submit:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      AMO_LISTED_REVISION: ${{ inputs.revision }}
     steps:
       - uses: actions/checkout@v4
 
