@@ -40,6 +40,8 @@ export interface BridgeOptions {
   log?: (...args: unknown[]) => void;
 }
 
+export type EventListener = (event: string, data: unknown) => void;
+
 interface Pending {
   resolve: (result: unknown) => void;
   reject: (err: Error) => void;
@@ -79,6 +81,13 @@ export class SocketBridge {
   private readonly connect: Connector;
   private readonly requestTimeoutMs: number;
   private readonly log: (...args: unknown[]) => void;
+  private readonly eventListeners = new Set<EventListener>();
+
+  /** Listen for events from the extension (other than the host's error events). */
+  onEvent(listener: EventListener): () => void {
+    this.eventListeners.add(listener);
+    return () => this.eventListeners.delete(listener);
+  }
 
   constructor(private readonly options: BridgeOptions) {
     this.connect = options.connect ?? ((path) => connectUnixSocket(path));
@@ -202,6 +211,15 @@ export class SocketBridge {
         );
       }
       return new BridgeError(data.code ?? ErrorCodes.Internal, data.message ?? "native host error");
+    }
+    if (isEvent(message)) {
+      for (const listener of this.eventListeners) {
+        try {
+          listener(message.event, message.data);
+        } catch (err) {
+          this.log("event listener failed:", err);
+        }
+      }
     }
     return null;
   }

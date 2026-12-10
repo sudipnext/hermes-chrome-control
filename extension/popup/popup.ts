@@ -1,6 +1,14 @@
-// Toolbar popup: connection status, the tabs Hermes controls, Pause/Resume and Stop all.
+// Toolbar popup: connection status, the tabs Hermes controls, site approval
+// prompts, approved sites (revocable), the blocklist editor, Pause/Resume and
+// Stop all.
 import {
+  APPROVAL_DECISION_MESSAGE_TYPE,
   CONTROL_MESSAGE_TYPE,
+  DEFAULT_BLOCKLIST,
+  StorageKeys,
+  parseBlockList,
+  type ApprovalDecision,
+  type ApprovalDecisionMessage,
   type ControlAction,
   type ControlMessage,
   type ControlStatus,
@@ -12,17 +20,37 @@ const list = $<HTMLUListElement>("tabs");
 const empty = $<HTMLElement>("empty");
 const pause = $<HTMLButtonElement>("pause");
 const stop = $<HTMLButtonElement>("stop");
+const approvalsSection = $<HTMLElement>("approvals-section");
+const approvals = $<HTMLUListElement>("approvals");
+const sites = $<HTMLUListElement>("sites");
+const noSites = $<HTMLElement>("no-sites");
+const blocklist = $<HTMLTextAreaElement>("blocklist");
+const blocklistStatus = $<HTMLElement>("blocklist-status");
 
 let paused = false;
 
-async function control(action: ControlAction): Promise<void> {
-  const message: ControlMessage = { type: CONTROL_MESSAGE_TYPE, action };
+async function send(message: ControlMessage | ApprovalDecisionMessage): Promise<void> {
   try {
     render((await chrome.runtime.sendMessage(message)) as ControlStatus);
   } catch {
     // The service worker is restarting; the next refresh catches up.
   }
 }
+
+const control = (action: ControlAction) => send({ type: CONTROL_MESSAGE_TYPE, action });
+const decide = (id: string, decision: ApprovalDecision) =>
+  send({ type: APPROVAL_DECISION_MESSAGE_TYPE, id, decision });
+
+function button(text: string, className: string, onClick: () => void): HTMLButtonElement {
+  const b = document.createElement("button");
+  b.type = "button";
+  b.className = className;
+  b.textContent = text;
+  b.addEventListener("click", onClick);
+  return b;
+}
+
+let lastApprovals = "";
 
 function render(status: ControlStatus | undefined): void {
   if (!status) return;
@@ -52,10 +80,117 @@ function render(status: ControlStatus | undefined): void {
     }),
   );
   empty.hidden = status.tabs.length > 0;
+
+  // Redraw prompts only when they change, so a click isn't lost to a refresh.
+  const key = JSON.stringify(status.approvals ?? []);
+  if (key !== lastApprovals) {
+    lastApprovals = key;
+    approvals.replaceChildren(
+      ...(status.approvals ?? []).map((request) => {
+        const li = document.createElement("li");
+        li.dataset.approvalId = request.id;
+        const text = document.createElement("span");
+        text.className = "title";
+        text.textContent = `Allow Hermes to ${request.action} on ${request.origin}?`;
+        const actions = document.createElement("div");
+        actions.className = "actions";
+        actions.append(
+          button("Allow once", "allow-once allow", () => void decide(request.id, "once")),
+          button("Always allow", "allow-always", () => void decide(request.id, "always")),
+          button("Deny", "deny", () => void decide(request.id, "deny")),
+        );
+        li.append(text, actions);
+        return li;
+      }),
+    );
+    approvalsSection.hidden = (status.approvals ?? []).length === 0;
+    void renderSites();
+  }
+}
+
+type Decisions = Record<string, string>;
+
+async function readDecisions(): Promise<{ always: Decisions; session: Decisions }> {
+  const local = await chrome.storage.local.get(StorageKeys.ApprovedSites);
+  const session = await chrome.storage.session.get(StorageKeys.SessionDecisions);
+  return {
+    always: (local[StorageKeys.ApprovedSites] as Decisions | undefined) ?? {},
+    session: (session[StorageKeys.SessionDecisions] as Decisions | undefined) ?? {},
+  };
+}
+
+async function revoke(origin: string): Promise<void> {
+  const { always, session } = await readDecisions();
+  delete always[origin];
+  delete session[origin];
+  await chrome.storage.local.set({ [StorageKeys.ApprovedSites]: always });
+  await chrome.storage.session.set({ [StorageKeys.SessionDecisions]: session });
+  await renderSites();
+}
+
+const DECISION_LABELS: Record<string, string> = {
+  always: "always allowed",
+  once: "allowed until Stop",
+  deny: "denied until Stop",
+};
+
+async function renderSites(): Promise<void> {
+  const { always, session } = await readDecisions();
+  const entries: Array<[string, string]> = [
+    ...Object.entries(always).filter(([, d]) => d === "always"),
+    ...Object.entries(session).filter(([origin, d]) => (d === "once" || d === "deny") && always[origin] !== "always"),
+  ];
+  entries.sort(([a], [b]) => a.localeCompare(b));
+  sites.replaceChildren(
+    ...entries.map(([origin, decision]) => {
+      const li = document.createElement("li");
+      li.dataset.origin = origin;
+      li.className = "site";
+      const text = document.createElement("span");
+      text.className = "title";
+      text.textContent = origin;
+      const note = document.createElement("span");
+      note.className = `url decision-${decision}`;
+      note.textContent = DECISION_LABELS[decision] ?? decision;
+      text.append(" ", note);
+      li.append(text, button("Revoke", "revoke small", () => void revoke(origin)));
+      return li;
+    }),
+  );
+  noSites.hidden = entries.length > 0;
+}
+
+async function loadBlocklist(): Promise<void> {
+  const stored = (await chrome.storage.local.get(StorageKeys.Blocklist))[StorageKeys.Blocklist];
+  const lines = Array.isArray(stored) ? (stored as string[]) : DEFAULT_BLOCKLIST;
+  blocklist.value = lines.join("\n");
+  blocklistStatus.textContent = Array.isArray(stored) ? "" : "Default list";
+}
+
+async function saveBlocklist(): Promise<void> {
+  const lines = blocklist.value.split("\n").map((l) => l.trim()).filter((l) => l !== "");
+  const { errors } = parseBlockList(lines);
+  if (errors.length > 0) {
+    blocklistStatus.textContent = `Not saved: ${errors[0]}`;
+    blocklistStatus.dataset.error = "";
+    return;
+  }
+  delete blocklistStatus.dataset.error;
+  await chrome.storage.local.set({ [StorageKeys.Blocklist]: lines });
+  blocklistStatus.textContent = "Saved";
+}
+
+async function resetBlocklist(): Promise<void> {
+  await chrome.storage.local.remove(StorageKeys.Blocklist);
+  await loadBlocklist();
 }
 
 pause.addEventListener("click", () => void control(paused ? "resume" : "pause"));
-stop.addEventListener("click", () => void control("stop"));
+stop.addEventListener("click", () => void control("stop").then(renderSites));
+$<HTMLButtonElement>("blocklist-save").addEventListener("click", () => void saveBlocklist());
+$<HTMLButtonElement>("blocklist-reset").addEventListener("click", () => void resetBlocklist());
 
 void control("status");
+void renderSites();
+void loadBlocklist();
 setInterval(() => void control("status"), 1000);

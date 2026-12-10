@@ -7,6 +7,7 @@ import {
   ErrorCodes,
   MAX_READ_MAX_CHARS,
   MethodError,
+  sensitiveFieldReason,
   type FindParams,
   type FindResult,
   type FormInputParams,
@@ -29,7 +30,7 @@ import {
   type Snapshot,
 } from "./ax-tree.js";
 import type { DebuggerSessions } from "./debugger.js";
-import type { TabResolver } from "./input.js";
+import { sensitiveFieldError, type TabResolver } from "./input.js";
 
 interface FrameTreeNode {
   frame: { id: string; loaderId: string; url: string; name?: string };
@@ -359,6 +360,26 @@ export class PageReader {
     };
   }
 
+  private async assertNotSensitive(tabId: number, ref: string, target: RefTarget): Promise<void> {
+    let node: { nodeName: string; attributes?: string[] };
+    try {
+      ({ node } = await this.sessions.send<{ node: { nodeName: string; attributes?: string[] } }>(
+        tabId,
+        "DOM.describeNode",
+        { backendNodeId: target.backendNodeId },
+      ));
+    } catch (err) {
+      this.staleNode(err, ref, target);
+    }
+    const attrs = node.attributes ?? [];
+    const attr = (name: string) => {
+      for (let i = 0; i + 1 < attrs.length; i += 2) if (attrs[i]!.toLowerCase() === name) return attrs[i + 1]!;
+      return null;
+    };
+    const reason = sensitiveFieldReason({ tag: node.nodeName, type: attr("type"), autocomplete: attr("autocomplete") });
+    if (reason) throw sensitiveFieldError(reason);
+  }
+
   async formInput(params: unknown): Promise<FormInputResult> {
     const p = (params ?? {}) as FormInputParams;
     const value = p.value as unknown;
@@ -370,6 +391,7 @@ export class PageReader {
     if (!okValue) throw invalid("value must be a string, number, boolean or array of strings");
     const tabId = await this.tabId(p);
     const target = await this.target(tabId, p.ref);
+    await this.assertNotSensitive(tabId, p.ref, target);
     let objectId: string | undefined;
     try {
       ({

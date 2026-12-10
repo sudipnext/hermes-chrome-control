@@ -7,11 +7,17 @@
 //   - agent pointer: animates to each pointer event (move, click ripple, drag trail)
 //   - control bar: "Hermes is controlling this tab", Pause/Resume, Stop
 //   - glow: a soft border around the viewport while a request is running
+//   - site approval prompt: the bar asks to allow the agent on this origin
+//     (Allow once / Always allow / Deny); only real user clicks count.
 import {
+  APPROVAL_DECISION_MESSAGE_TYPE,
   CONTROL_MESSAGE_TYPE,
   OVERLAY_STATE_MESSAGE_TYPE,
   OVERLAY_VISIBILITY_MESSAGE_TYPE,
   POINTER_MESSAGE_TYPE,
+  type ApprovalDecision,
+  type ApprovalDecisionMessage,
+  type ApprovalRequest,
   type ControlAction,
   type ControlMessage,
   type OverlayStateMessage,
@@ -71,6 +77,14 @@ button:hover { background: rgba(255, 255, 255, 0.24); }
 button:focus-visible { outline: 2px solid ${ACCENT}; outline-offset: 1px; }
 button.stop { background: #d93025; }
 button.stop:hover { background: #ea4335; }
+.bar.asking { white-space: normal; max-width: min(92vw, 640px); flex-wrap: wrap; justify-content: center; border-radius: 18px; padding: 10px 12px 10px 16px; }
+.bar.asking .label { font-weight: 600; }
+.bar.asking .dot { background: #8ab4f8; }
+.ask { display: none; gap: 6px; }
+.bar.asking .ask { display: flex; }
+.bar.asking .pause { display: none; }
+button.allow { background: #1a73e8; }
+button.allow:hover { background: #4285f4; }
 `;
 
 const ARROW = `<svg viewBox="0 0 24 24" aria-hidden="true">
@@ -101,6 +115,11 @@ function mount(): void {
 <div class="pointer">${ARROW}</div>
 <div class="bar" role="toolbar">
   <span class="dot"></span><span class="label">Hermes is controlling this tab</span>
+  <span class="ask">
+    <button class="allow-once allow" type="button">Allow once</button>
+    <button class="allow-always" type="button">Always allow this site</button>
+    <button class="deny" type="button">Deny</button>
+  </span>
   <button class="pause" type="button">Pause</button>
   <button class="stop" type="button">Stop</button>
 </div>`;
@@ -113,6 +132,7 @@ function mount(): void {
   const stop = $<HTMLButtonElement>(".stop");
 
   let paused = false;
+  let approval: ApprovalRequest | null = null;
   let last: { x: number; y: number } | null = null;
 
   const control = (action: ControlAction) => {
@@ -121,6 +141,15 @@ function mount(): void {
   };
   pause.addEventListener("click", () => control(paused ? "resume" : "pause"));
   stop.addEventListener("click", () => control("stop"));
+  const decide = (decision: ApprovalDecision) => (event: Event) => {
+    // Only a real click from the user: not one the page synthesised.
+    if (!event.isTrusted || !approval) return;
+    const message: ApprovalDecisionMessage = { type: APPROVAL_DECISION_MESSAGE_TYPE, id: approval.id, decision };
+    chrome.runtime.sendMessage(message).catch(() => {});
+  };
+  $<HTMLButtonElement>(".allow-once").addEventListener("click", decide("once"));
+  $<HTMLButtonElement>(".allow-always").addEventListener("click", decide("always"));
+  $<HTMLButtonElement>(".deny").addEventListener("click", decide("deny"));
 
   const attach = () => {
     if (!host.isConnected) document.documentElement.appendChild(host);
@@ -173,9 +202,15 @@ function mount(): void {
   const applyState = (state: OverlayStateMessage) => {
     if (!state.controlled) return remove();
     paused = state.paused;
+    approval = state.approval ?? null;
     glow.classList.toggle("on", state.active && !state.paused);
     bar.classList.toggle("paused", state.paused);
-    label.textContent = state.paused ? "Hermes is paused" : "Hermes is controlling this tab";
+    bar.classList.toggle("asking", approval !== null);
+    label.textContent = approval
+      ? `Allow Hermes to ${approval.action} on ${approval.origin}?`
+      : state.paused
+        ? "Hermes is paused"
+        : "Hermes is controlling this tab";
     pause.textContent = state.paused ? "Resume" : "Pause";
   };
 

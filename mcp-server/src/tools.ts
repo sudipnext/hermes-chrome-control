@@ -4,13 +4,18 @@ import type { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { z } from "zod";
 import {
+  APPROVAL_TIMEOUT_MS,
+  DEFAULT_JS_TIMEOUT_MS,
   DEFAULT_NAVIGATION_TIMEOUT_MS,
+  Events,
+  MAX_JS_TIMEOUT_MS,
   DEFAULT_READ_MAX_CHARS,
   HERMES_GROUP_TITLE,
   MAX_NAVIGATION_TIMEOUT_MS,
   MAX_READ_MAX_CHARS,
   MAX_WAIT_MS,
   Methods,
+  type DialogInfo,
   type GetTextResult,
   type PingResult,
   type ReadPageResult,
@@ -21,6 +26,8 @@ import { BridgeError, type SocketBridge } from "./bridge.js";
 /** Extra time the server waits beyond a navigation timeout for the reply itself. */
 const REPLY_MARGIN_MS = 5_000;
 const STATUS_TIMEOUT_MS = 5_000;
+/** Actions may wait for the user to answer the site approval prompt first. */
+const ACT_OPTIONS = { timeoutMs: APPROVAL_TIMEOUT_MS + 30_000 };
 
 function ok(value: unknown): CallToolResult {
   return { content: [{ type: "text", text: JSON.stringify(value, null, 2) }] };
@@ -59,8 +66,65 @@ export interface ToolContext {
   serverVersion: string;
 }
 
-export function registerTools(server: McpServer, { bridge, serverVersion }: ToolContext): void {
+/**
+ * Tracks JavaScript dialogs open in Hermes tabs (from the extension's
+ * dialog events) so every tool result can mention them: a page is blocked
+ * while one is open.
+ */
+export class DialogTracker {
+  private readonly open = new Map<number, DialogInfo>();
+
+  constructor(bridge: SocketBridge) {
+    bridge.onEvent((event, data) => {
+      if (event === Events.DialogOpened) {
+        const info = data as DialogInfo;
+        if (typeof info?.tabId === "number") this.open.set(info.tabId, info);
+      } else if (event === Events.DialogClosed) {
+        const tabId = (data as { tabId?: unknown } | null)?.tabId;
+        if (typeof tabId === "number") this.open.delete(tabId);
+      }
+    });
+  }
+
+  list(): DialogInfo[] {
+    return [...this.open.values()];
+  }
+
+  /** The dialog tool handled one (its closed event may come later). */
+  handled(tabId: number): void {
+    this.open.delete(tabId);
+  }
+
+  /** Append a note about open dialogs to a tool result. */
+  annotate(result: CallToolResult): CallToolResult {
+    const open = this.list();
+    if (open.length === 0) return result;
+    const lines = open.map(
+      (d) =>
+        `A JavaScript ${d.type} is open in tab ${d.tabId}: ${JSON.stringify(d.message)}` +
+        `${d.type === "prompt" ? ` (default text ${JSON.stringify(d.defaultPrompt ?? "")})` : ""}.`,
+    );
+    const note = `${lines.join("\n")}\nThe page is blocked until you accept or dismiss it with the dialog tool.`;
+    return { ...result, content: [...result.content, { type: "text", text: note }] };
+  }
+}
+
+/** A server whose tools all report open dialogs. */
+function withDialogNotes(server: McpServer, dialogs: DialogTracker): McpServer {
+  const register = server.registerTool.bind(server) as (...args: unknown[]) => unknown;
+  return new Proxy(server, {
+    get(target, prop, receiver) {
+      if (prop !== "registerTool") return Reflect.get(target, prop, receiver);
+      return (name: string, config: unknown, callback: (...args: unknown[]) => Promise<CallToolResult>) =>
+        register(name, config, async (...args: unknown[]) => dialogs.annotate(await callback(...args)));
+    },
+  });
+}
+
+export function registerTools(mcpServer: McpServer, { bridge, serverVersion }: ToolContext): void {
   const group = `"${HERMES_GROUP_TITLE}"`;
+  const dialogs = new DialogTracker(bridge);
+  const server = withDialogNotes(mcpServer, dialogs);
 
   server.registerTool(
     "status",
@@ -144,6 +208,61 @@ export function registerTools(server: McpServer, { bridge, serverVersion }: Tool
 
   registerInputTools(server, bridge);
   registerPageTools(server, bridge);
+  registerScriptTools(server, bridge, dialogs);
+}
+
+function registerScriptTools(server: McpServer, bridge: SocketBridge, dialogs: DialogTracker): void {
+  server.registerTool(
+    "js",
+    {
+      description:
+        "Run JavaScript in a Hermes tab's page and return the value of its last expression as JSON (DOM nodes and " +
+        "functions come back as a short description). Top-level await works; a returned promise is awaited. Needs " +
+        "the user's approval for the site, like any action. Prefer read_page/find/click for normal interaction.",
+      inputSchema: {
+        code: z.string().min(1).describe('JavaScript, e.g. "document.title" or "[...document.links].length"'),
+        tabId: inputTabId,
+        timeoutMs: z
+          .number()
+          .int()
+          .min(1)
+          .max(MAX_JS_TIMEOUT_MS)
+          .optional()
+          .describe(`How long the script may run, in ms (default ${DEFAULT_JS_TIMEOUT_MS})`),
+        max_chars: maxChars("output"),
+      },
+    },
+    ({ max_chars, ...args }) =>
+      call(() =>
+        bridge.request(
+          Methods.Evaluate,
+          { ...args, ...(max_chars !== undefined ? { maxChars: max_chars } : {}) },
+          ACT_OPTIONS,
+        ),
+      ),
+  );
+
+  server.registerTool(
+    "dialog",
+    {
+      description:
+        "Accept or dismiss the JavaScript alert/confirm/prompt open in a Hermes tab (tool results mention open " +
+        "dialogs; the page is blocked until one is handled). For a prompt, text is entered before accepting.",
+      inputSchema: {
+        action: z.enum(["accept", "dismiss"]).describe("accept = OK, dismiss = Cancel"),
+        text: z.string().optional().describe("Text to enter in a prompt() before accepting"),
+        tabId: inputTabId,
+      },
+    },
+    async (args) => {
+      const result = await call(async () => {
+        const handled = await bridge.request<{ tabId: number }>(Methods.Dialog, args);
+        dialogs.handled(handled.tabId);
+        return handled;
+      });
+      return result;
+    },
+  );
 }
 
 const pageTabId = tabId.optional().describe("Tab to read; defaults to the active tab of the Hermes group");
@@ -242,7 +361,7 @@ function registerPageTools(server: McpServer, bridge: SocketBridge): void {
         tabId: inputTabId,
       },
     },
-    (args) => call(() => bridge.request(Methods.FormInput, args)),
+    (args) => call(() => bridge.request(Methods.FormInput, args, ACT_OPTIONS)),
   );
 }
 
@@ -325,7 +444,7 @@ function registerInputTools(server: McpServer, bridge: SocketBridge): void {
         tabId: inputTabId,
       },
     },
-    (args) => checked(targetError(args), () => bridge.request(Methods.Click, args)),
+    (args) => checked(targetError(args), () => bridge.request(Methods.Click, args, ACT_OPTIONS)),
   );
 
   server.registerTool(
@@ -334,7 +453,7 @@ function registerInputTools(server: McpServer, bridge: SocketBridge): void {
       description: `Move the mouse to a point or element in a Hermes tab (hover). ${coordsNote}`,
       inputSchema: { x: coord("X"), y: coord("Y"), ref: ref(), tabId: inputTabId },
     },
-    (args) => checked(targetError(args), () => bridge.request(Methods.MouseMove, args)),
+    (args) => checked(targetError(args), () => bridge.request(Methods.MouseMove, args, ACT_OPTIONS)),
   );
 
   server.registerTool(
@@ -358,7 +477,7 @@ function registerInputTools(server: McpServer, bridge: SocketBridge): void {
       checked(
         targetError({ x: args.fromX, y: args.fromY, ref: args.fromRef }, "from") ??
           targetError({ x: args.toX, y: args.toY, ref: args.toRef }, "to"),
-        () => bridge.request(Methods.Drag, args),
+        () => bridge.request(Methods.Drag, args, ACT_OPTIONS),
       ),
   );
 
@@ -377,7 +496,7 @@ function registerInputTools(server: McpServer, bridge: SocketBridge): void {
         tabId: inputTabId,
       },
     },
-    (args) => checked(targetError(args), () => bridge.request(Methods.Scroll, args)),
+    (args) => checked(targetError(args), () => bridge.request(Methods.Scroll, args, ACT_OPTIONS)),
   );
 
   server.registerTool(
@@ -392,7 +511,7 @@ function registerInputTools(server: McpServer, bridge: SocketBridge): void {
         tabId: inputTabId,
       },
     },
-    (args) => call(() => bridge.request(Methods.Type, args)),
+    (args) => call(() => bridge.request(Methods.Type, args, ACT_OPTIONS)),
   );
 
   server.registerTool(
@@ -404,7 +523,7 @@ function registerInputTools(server: McpServer, bridge: SocketBridge): void {
         "Space, ArrowUp/Down/Left/Right, Home, End, PageUp, PageDown, F1-F12; or a single character.",
       inputSchema: { keys: z.string().min(1).describe("Key combos separated by spaces"), tabId: inputTabId },
     },
-    (args) => call(() => bridge.request(Methods.Key, args)),
+    (args) => call(() => bridge.request(Methods.Key, args, ACT_OPTIONS)),
   );
 
   server.registerTool(

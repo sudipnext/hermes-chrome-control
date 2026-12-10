@@ -6,7 +6,13 @@
 // Chrome detaches with reason "canceled_by_user". We don't reattach behind
 // their back: the next command for that tab fails with debugger_canceled, and
 // only a later call (the agent retrying on purpose) attaches again.
-import { ErrorCodes, MethodError } from "@hermes-chrome-control/shared";
+//
+// JavaScript dialogs: with Page events on, Page.javascriptDialogOpening marks
+// the tab's dialog as open. A command that is running when a dialog opens
+// (a click whose handler calls alert(), say) would only return once the
+// dialog is gone, so it fails at once with DialogInterrupt instead; every
+// later command on the tab fails with dialog_open until the dialog is handled.
+import { ErrorCodes, MethodError, type DialogInfo, type DialogType } from "@hermes-chrome-control/shared";
 
 export const CDP_VERSION = "1.3";
 
@@ -20,12 +26,15 @@ interface EventLike<F> {
 }
 
 export type DetachListener = (source: DebuggeeLike, reason: string) => void;
+export type EventListener = (source: DebuggeeLike, method: string, params?: object) => void;
 
 export interface DebuggerApi {
   attach(target: DebuggeeLike, requiredVersion: string): Promise<void>;
   detach(target: DebuggeeLike): Promise<void>;
   sendCommand(target: DebuggeeLike, method: string, params?: object): Promise<unknown>;
   onDetach: EventLike<DetachListener>;
+  /** CDP events; without it no dialogs are tracked. */
+  onEvent?: EventLike<EventListener>;
 }
 
 export interface DebuggerSessionsOptions {
@@ -36,7 +45,44 @@ export interface DebuggerSessionsOptions {
   /** A session ended, for any reason (including our own detach). */
   onEnded?: (tabId: number) => void;
   log?: (...args: unknown[]) => void;
+  /** Send Page.enable after attaching, so dialog events arrive. */
+  pageEvents?: boolean;
+  /** A dialog opened (info) or closed (null) in a tab. */
+  onDialog?: (tabId: number, info: DialogInfo | null) => void;
 }
+
+/** The method that handles a dialog: the one command allowed while it is open. */
+export const HANDLE_DIALOG_METHOD = "Page.handleJavaScriptDialog";
+
+export function describeDialog(d: DialogInfo): string {
+  return `a JavaScript ${d.type}${d.message ? ` ("${d.message.length > 200 ? `${d.message.slice(0, 200)}…` : d.message}")` : ""}`;
+}
+
+/**
+ * A dialog opened while a command ran: the page is blocked until it is
+ * handled. Thrown by DebuggerSessions.send; the action took effect up to
+ * that point.
+ */
+export class DialogInterrupt extends MethodError {
+  constructor(readonly dialog: DialogInfo) {
+    super(
+      ErrorCodes.DialogOpen,
+      `${describeDialog(dialog)} opened in tab ${dialog.tabId}; accept or dismiss it with the dialog tool`,
+      dialog,
+    );
+    this.name = "DialogInterrupt";
+  }
+}
+
+function dialogOpenError(d: DialogInfo): MethodError {
+  return new MethodError(
+    ErrorCodes.DialogOpen,
+    `${describeDialog(d)} is open in tab ${d.tabId} and blocks the page; accept or dismiss it with the dialog tool first`,
+    d,
+  );
+}
+
+const DIALOG_TYPES = new Set<DialogType>(["alert", "confirm", "prompt", "beforeunload"]);
 
 export class DebuggerSessions {
   private readonly attached = new Set<number>();
@@ -54,10 +100,32 @@ export class DebuggerSessions {
     const tabId = source.tabId;
     if (tabId === undefined) return;
     const was = this.attached.delete(tabId);
+    this.clearDialog(tabId);
     if (this.detaching.has(tabId)) return;
     if (was) this.options.onEnded?.(tabId);
     if (reason === "canceled_by_user") this.canceled.add(tabId);
     this.options.onDetached?.(tabId, reason);
+  };
+
+  /** Open JavaScript dialogs per tab. */
+  private readonly dialogs = new Map<number, DialogInfo>();
+  /** Commands in flight per tab, failed with DialogInterrupt when a dialog opens. */
+  private readonly inFlight = new Map<number, Set<(d: DialogInfo) => void>>();
+
+  private readonly onEvent: EventListener = (source, method, params) => {
+    const tabId = source.tabId;
+    if (tabId === undefined) return;
+    const p = (params ?? {}) as { type?: string; message?: string; url?: string; defaultPrompt?: string };
+    if (method === "Page.javascriptDialogOpening") {
+      const type = DIALOG_TYPES.has(p.type as DialogType) ? (p.type as DialogType) : "alert";
+      const info: DialogInfo = { tabId, type, message: p.message ?? "", url: p.url ?? "" };
+      if (type === "prompt") info.defaultPrompt = p.defaultPrompt ?? "";
+      this.dialogs.set(tabId, info);
+      for (const interrupt of this.inFlight.get(tabId) ?? []) interrupt(info);
+      this.options.onDialog?.(tabId, info);
+    } else if (method === "Page.javascriptDialogClosed") {
+      this.clearDialog(tabId);
+    }
   };
 
   constructor(
@@ -65,6 +133,21 @@ export class DebuggerSessions {
     private readonly options: DebuggerSessionsOptions = {},
   ) {
     api.onDetach.addListener(this.onDetach);
+    api.onEvent?.addListener(this.onEvent);
+  }
+
+  /** The dialog open in this tab, if any. */
+  dialog(tabId: number): DialogInfo | undefined {
+    return this.dialogs.get(tabId);
+  }
+
+  /** The dialog was handled (its closed event may come later). */
+  dialogHandled(tabId: number): void {
+    this.clearDialog(tabId);
+  }
+
+  private clearDialog(tabId: number): void {
+    if (this.dialogs.delete(tabId)) this.options.onDialog?.(tabId, null);
   }
 
   isAttached(tabId: number): boolean {
@@ -106,7 +189,8 @@ export class DebuggerSessions {
     if (pending) return pending;
     const attach = this.api
       .attach({ tabId }, CDP_VERSION)
-      .then(() => {
+      .then(async () => {
+        await this.enablePageEvents(tabId);
         this.attached.add(tabId);
         this.attachedAt.set(tabId, Date.now());
         this.options.onAttached?.(tabId);
@@ -115,6 +199,7 @@ export class DebuggerSessions {
         const message = err instanceof Error ? err.message : String(err);
         // Already attached by us (e.g. the worker restarted and lost its state).
         if (/already attached/i.test(message) && !/another/i.test(message)) {
+          void this.enablePageEvents(tabId);
           this.attached.add(tabId);
           this.options.onAttached?.(tabId);
           return;
@@ -126,12 +211,38 @@ export class DebuggerSessions {
     return attach;
   }
 
-  /** Send a CDP command, attaching first if needed. */
+  private async enablePageEvents(tabId: number): Promise<void> {
+    if (!this.options.pageEvents) return;
+    try {
+      await this.api.sendCommand({ tabId }, "Page.enable");
+    } catch (err) {
+      this.options.log?.("Page.enable failed; dialogs won't be tracked", tabId, err);
+    }
+  }
+
+  /**
+   * Send a CDP command, attaching first if needed. Fails with dialog_open
+   * while a dialog is open (except the command that handles it), and with
+   * DialogInterrupt if one opens before the command returns.
+   */
   async send<T = unknown>(tabId: number, method: string, params?: object): Promise<T> {
     await this.ensureAttached(tabId);
+    const open = this.dialogs.get(tabId);
+    if (open && method !== HANDLE_DIALOG_METHOD) throw dialogOpenError(open);
+    let interrupt!: (d: DialogInfo) => void;
+    const interrupted = new Promise<never>((_, reject) => {
+      interrupt = (d) => reject(new DialogInterrupt(d));
+    });
+    let waiting = this.inFlight.get(tabId);
+    if (!waiting) this.inFlight.set(tabId, (waiting = new Set()));
+    if (method !== HANDLE_DIALOG_METHOD) waiting.add(interrupt);
+    const command = this.api.sendCommand({ tabId }, method, params);
+    // The command still settles after an interrupt (once the dialog closes).
+    command.catch(() => {});
     try {
-      return (await this.api.sendCommand({ tabId }, method, params)) as T;
+      return (await Promise.race([command, interrupted])) as T;
     } catch (err) {
+      if (err instanceof DialogInterrupt) throw err;
       const message = err instanceof Error ? err.message : String(err);
       if (!this.attached.has(tabId)) {
         // Detached mid-command (tab closed, user canceled).
@@ -139,6 +250,9 @@ export class DebuggerSessions {
         throw new MethodError(ErrorCodes.TabNotFound, `tab ${tabId} went away during ${method}: ${message}`);
       }
       throw new MethodError(ErrorCodes.Internal, `${method} failed: ${message}`);
+    } finally {
+      waiting.delete(interrupt);
+      if (waiting.size === 0 && this.inFlight.get(tabId) === waiting) this.inFlight.delete(tabId);
     }
   }
 
@@ -147,6 +261,7 @@ export class DebuggerSessions {
     this.canceled.delete(tabId);
     if (!this.attached.has(tabId)) return;
     this.attached.delete(tabId);
+    this.clearDialog(tabId);
     this.detaching.add(tabId);
     try {
       await this.api.detach({ tabId });
@@ -167,9 +282,11 @@ export class DebuggerSessions {
   forget(tabId: number): void {
     if (this.attached.delete(tabId)) this.options.onEnded?.(tabId);
     this.canceled.delete(tabId);
+    this.clearDialog(tabId);
   }
 
   dispose(): void {
     this.api.onDetach.removeListener(this.onDetach);
+    this.api.onEvent?.removeListener(this.onEvent);
   }
 }

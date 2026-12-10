@@ -15,6 +15,8 @@ import {
   regionScale,
   screenshotRectToCss,
   screenshotToCss,
+  sensitiveFieldReason,
+  type FieldDescriptor,
   type ClickParams,
   type DragParams,
   type ImageFormat,
@@ -72,6 +74,33 @@ const MAX_TEXT_LENGTH = 100_000;
  * attaching wait for the viewport size to settle first.
  */
 const SETTLE_AFTER_ATTACH_MS = 500;
+
+/**
+ * Runs in the page: the focused element, looking through shadow roots and
+ * same-origin frames, as a FieldDescriptor (null when nothing is focused).
+ */
+const FOCUSED_FIELD_EXPRESSION = `(() => {
+  let el = document.activeElement;
+  for (;;) {
+    if (el && el.shadowRoot && el.shadowRoot.activeElement) { el = el.shadowRoot.activeElement; continue; }
+    if (el && (el.tagName === "IFRAME" || el.tagName === "FRAME")) {
+      let inner = null;
+      try { inner = el.contentDocument && el.contentDocument.activeElement; } catch (e) {}
+      if (inner) { el = inner; continue; }
+    }
+    break;
+  }
+  if (!el || el === document.body) return null;
+  return { tag: el.tagName.toLowerCase(), type: el.getAttribute("type"), autocomplete: el.getAttribute("autocomplete") };
+})()`;
+
+/** The error for typing into a password, card or one-time-code field. */
+export function sensitiveFieldError(reason: string): MethodError {
+  return new MethodError(
+    ErrorCodes.SensitiveField,
+    `refusing to type into ${reason}: ask the user to fill this field themselves`,
+  );
+}
 
 function invalid(message: string): MethodError {
   return new MethodError(ErrorCodes.InvalidParams, message);
@@ -370,8 +399,21 @@ export class InputController {
       const at = await this.point(tabId, undefined, undefined, p.ref);
       await this.press(tabId, at.x, at.y, "left", 1, 0);
     }
+    await this.assertFocusNotSensitive(tabId);
     await this.sessions.send(tabId, "Input.insertText", { text: p.text });
     return { tabId };
+  }
+
+  /** Throws sensitive_field when the focused element is a password, card or one-time-code field. */
+  private async assertFocusNotSensitive(tabId: number): Promise<void> {
+    const { result } = await this.sessions.send<{ result?: { value?: FieldDescriptor | null } }>(
+      tabId,
+      "Runtime.evaluate",
+      { expression: FOCUSED_FIELD_EXPRESSION, returnByValue: true },
+    );
+    const field = result?.value;
+    const reason = field ? sensitiveFieldReason(field) : null;
+    if (reason) throw sensitiveFieldError(reason);
   }
 
   async key(params: unknown): Promise<InputResult> {
@@ -385,8 +427,13 @@ export class InputController {
       throw err;
     }
     const tabId = await this.tabId(p);
-    for (const combo of combos) {
-      for (const event of comboToKeyEvents(combo)) {
+    const events = combos.map((combo) => comboToKeyEvents(combo));
+    // Keys that insert characters are typing too.
+    if (events.some((list) => list.some((e) => e.text !== undefined && e.text !== "\r"))) {
+      await this.assertFocusNotSensitive(tabId);
+    }
+    for (const list of events) {
+      for (const event of list) {
         await this.sessions.send(tabId, "Input.dispatchKeyEvent", event);
       }
     }
