@@ -192,7 +192,9 @@ describe.skipIf(!firefoxAvailable)("Firefox read_page and synthetic input", () =
 
     const install = firefox.install();
     expect(install.status, install.stderr).toBe(0);
-    await firefox.launch();
+    // Synthetic input only: the host doesn't look for WebDriver BiDi (the
+    // trusted mode has its own suite, firefox-trusted.test.ts).
+    await firefox.launch({ env: { HERMES_CHROME_CONTROL_BIDI: "off" } });
     await firefox.waitForReady();
 
     const transport = new StdioClientTransport({

@@ -125,7 +125,60 @@ export const ErrorCodes = {
    * choosers, apps that ignore untrusted events. Use Chrome or trusted mode.
    */
   UntrustedInputRejected: "untrusted_input_rejected",
+  /** Host only: WebDriver BiDi isn't usable and nothing was sent; the extension falls back to synthetic input. */
+  BidiUnavailable: "bidi_unavailable",
+  /** Host only: a WebDriver BiDi action failed after it was sent; it may have run, so it isn't retried. */
+  BidiFailed: "bidi_failed",
 } as const;
+
+// --- Trusted input in Firefox (WebDriver BiDi) -------------------------------------
+//
+// The Firefox extension asks its native host for these. The host talks to
+// Firefox's WebDriver BiDi endpoint (Firefox started with
+// --remote-debugging-port) and sends input.performActions, which pages see as
+// isTrusted events. Every safety check runs in the extension first.
+
+export const HostMethods = {
+  /** Find a Firefox BiDi endpoint and open a session: BidiConnectResult. */
+  BidiConnect: "bidi.connect",
+  /** The browsing context whose top document carries the marker: BidiLocateParams -> BidiLocateResult. */
+  BidiLocate: "bidi.locate",
+  /** input.performActions + input.releaseActions in a context: BidiPerformParams -> {}. */
+  BidiPerform: "bidi.perform",
+} as const;
+
+/** The attribute the extension briefly sets on a tab's <html> so the host can find its BiDi context. */
+export const BIDI_MARKER_ATTRIBUTE = "data-hermes-bidi";
+
+export interface BidiConnectResult {
+  available: boolean;
+  /** ws:// URL of the session endpoint in use. */
+  endpoint?: string;
+  browserVersion?: string;
+  /** Why trusted input isn't available. */
+  reason?: string;
+}
+
+export interface BidiLocateParams {
+  marker: string;
+}
+
+export interface BidiLocateResult {
+  context: string;
+}
+
+/** One WebDriver BiDi input source and its actions (input.performActions). */
+export interface BidiSourceActions {
+  type: "pointer" | "key" | "wheel" | "none";
+  id: string;
+  parameters?: { pointerType: "mouse" };
+  actions: Array<Record<string, unknown>>;
+}
+
+export interface BidiPerformParams {
+  context: string;
+  actions: BidiSourceActions[];
+}
 
 /**
  * An error a method handler throws on purpose. Its code reaches the caller
@@ -151,6 +204,8 @@ export interface PingResult {
   browser?: BrowserName;
   /** How input reaches the page. Absent from 0.1.3 and older ("trusted"). */
   inputMode?: InputMode;
+  /** Firefox: why input is synthetic, or the WebDriver BiDi endpoint trusted input uses. */
+  inputNote?: string;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {

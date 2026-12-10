@@ -2,11 +2,17 @@
 // `npm run release`: package a release into dist-release/.
 //
 //   hermes-chrome-control-<version>.tar.gz            extension + bundled host and MCP server + installers
-//   hermes-chrome-control-extension-<version>.zip     the unpacked extension only
+//   hermes-chrome-control-extension-<version>.zip     the unpacked Chrome extension only
+//   hermes-chrome-control-firefox-<version>.zip       the Firefox add-on, unsigned
+//   hermes-chrome-control-firefox-<version>.xpi       the Firefox add-on signed by Mozilla (--sign-firefox)
+//   updates.json                                       Firefox's update manifest for the signed add-on
 //   install.sh, uninstall.sh                           the installers, for curl | bash
 //   SHA256SUMS                                         checksums of all of the above
 //
-// Options: --no-build (package the existing dist/ folders), --out DIR.
+// Options: --no-build (package the existing dist/ folders), --out DIR,
+// --sign-firefox (sign the add-on as unlisted on addons.mozilla.org with
+// web-ext and the AMO_JWT_ISSUER / AMO_JWT_SECRET API key; without the key it
+// says why and packages the rest).
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { chmodSync, cpSync, existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from "node:fs";
@@ -19,9 +25,19 @@ const { values } = parseArgs({
   options: {
     "no-build": { type: "boolean", default: false },
     out: { type: "string", default: join(repoRoot, "dist-release") },
+    "sign-firefox": { type: "boolean", default: false },
   },
 });
 const outDir = resolve(values.out);
+
+/** Firefox's update manifest for a self-hosted add-on. */
+function firefoxUpdates(id, version, link, hash) {
+  return {
+    addons: {
+      [id]: { updates: [{ version, update_link: link, update_hash: `sha256:${hash}` }] },
+    },
+  };
+}
 
 const readJson = (path) => JSON.parse(readFileSync(join(repoRoot, path), "utf8"));
 
@@ -73,6 +89,48 @@ function copyExtension(from, to) {
   }
 }
 
+const WEB_EXT = "web-ext@10.9.0";
+const repo = process.env.GITHUB_REPOSITORY ?? "sudipnext/hermes-chrome-control";
+
+/**
+ * Sign the Firefox add-on folder on AMO (unlisted: Mozilla signs it, nothing
+ * is listed). Returns the signed .xpi's path, or undefined with the reason
+ * printed when there is no API key.
+ */
+function signFirefox(sourceDir, artifactsDir) {
+  const issuer = process.env.AMO_JWT_ISSUER;
+  const secret = process.env.AMO_JWT_SECRET;
+  if (!issuer || !secret) {
+    const why =
+      "no signed Firefox add-on (.xpi) in this release: the AMO_JWT_ISSUER / AMO_JWT_SECRET secrets aren't set. " +
+      "Create an API key at https://addons.mozilla.org/developers/addon/api/key/ and add both as repository secrets; " +
+      "the unsigned zip only loads as a temporary add-on.";
+    console.log(process.env.GITHUB_ACTIONS ? `::warning::${why}` : `warning: ${why}`);
+    return undefined;
+  }
+  mkdirSync(artifactsDir, { recursive: true });
+  execFileSync(
+    "npx",
+    [
+      "--yes",
+      WEB_EXT,
+      "sign",
+      "--channel=unlisted",
+      `--source-dir=${sourceDir}`,
+      `--artifacts-dir=${artifactsDir}`,
+      "--approval-timeout=900000",
+      "--no-input",
+    ],
+    // The key goes through the environment, never the command line.
+    { cwd: repoRoot, stdio: "inherit", env: { ...process.env, WEB_EXT_API_KEY: issuer, WEB_EXT_API_SECRET: secret } },
+  );
+  const xpi = readdirSync(artifactsDir).find((f) => f.endsWith(".xpi"));
+  if (!xpi) throw new Error(`web-ext sign finished without an .xpi in ${artifactsDir}`);
+  return join(artifactsDir, xpi);
+}
+
+const sha256 = (file) => createHash("sha256").update(readFileSync(file)).digest("hex");
+
 const name = `hermes-chrome-control-${version}`;
 const stage = mkdtempSync(join(tmpdir(), "hcc-release-"));
 try {
@@ -95,15 +153,32 @@ try {
   mkdirSync(outDir, { recursive: true });
   const tarball = join(outDir, `${name}.tar.gz`);
   const zip = join(outDir, `hermes-chrome-control-extension-${version}.zip`);
+  const firefoxZip = join(outDir, `hermes-chrome-control-firefox-${version}.zip`);
   execFileSync("tar", ["-czf", tarball, "-C", stage, name]);
   execFileSync("zip", ["-qrX", zip, "."], { cwd: join(pkg, "extension") });
+  execFileSync("zip", ["-qrX", firefoxZip, "."], { cwd: join(pkg, "extension-firefox") });
   for (const file of ["install.sh", "uninstall.sh"]) {
     cpSync(join(repoRoot, file), join(outDir, file));
     chmodSync(join(outDir, file), 0o755);
   }
 
-  const assets = [tarball, zip, join(outDir, "install.sh"), join(outDir, "uninstall.sh")];
-  const sums = assets.map((file) => `${createHash("sha256").update(readFileSync(file)).digest("hex")}  ${basename(file)}`);
+  const assets = [tarball, zip, firefoxZip, join(outDir, "install.sh"), join(outDir, "uninstall.sh")];
+
+  if (values["sign-firefox"]) {
+    const signed = signFirefox(join(pkg, "extension-firefox"), join(stage, "signed"));
+    if (signed) {
+      const geckoId = JSON.parse(readFileSync(join(pkg, "extension-firefox/manifest.json"), "utf8")).browser_specific_settings.gecko.id;
+      const xpiName = `hermes-chrome-control-firefox-${version}.xpi`;
+      const xpi = join(outDir, xpiName);
+      cpSync(signed, xpi);
+      // Firefox checks the manifest's update_url (releases/latest) for this.
+      const updates = join(outDir, "updates.json");
+      writeFileSync(updates, `${JSON.stringify(firefoxUpdates(geckoId, version, `https://github.com/${repo}/releases/download/v${version}/${xpiName}`, sha256(xpi)), null, 2)}\n`);
+      assets.push(xpi, updates);
+    }
+  }
+
+  const sums = assets.map((file) => `${sha256(file)}  ${basename(file)}`);
   writeFileSync(join(outDir, "SHA256SUMS"), sums.join("\n") + "\n");
 
   console.log(`release ${version} in ${outDir}:`);

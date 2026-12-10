@@ -15,6 +15,8 @@ import {
   type ControlMessage,
   type ControlStatus,
   type Event as ProtocolEvent,
+  isErrorResponse,
+  isResponse,
 } from "@hermes-chrome-control/shared";
 import { AgentControl, STOPPED_MESSAGE } from "./control.js";
 import type { Driver, DriverContext } from "./driver.js";
@@ -62,7 +64,45 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
     }
   }
 
-  const driver = createDriver({ tabs, overlay, emit, log });
+  // Requests to the native host (Firefox's trusted input). Their ids are
+  // strings, so they can't collide with the host's numeric request ids.
+  let nextHostId = 1;
+  const hostPending = new Map<string, { resolve(v: unknown): void; reject(e: Error): void; timer: ReturnType<typeof setTimeout> }>();
+  function hostRequest(method: string, params?: unknown, timeoutMs = 10_000): Promise<unknown> {
+    const id = `ext-${nextHostId++}`;
+    return new Promise((resolve, reject) => {
+      if (!connection.send({ id, method, params })) {
+        reject(new MethodError(ErrorCodes.ExtensionDisconnected, "the native host is not connected"));
+        return;
+      }
+      const timer = setTimeout(() => {
+        hostPending.delete(id);
+        reject(new MethodError(ErrorCodes.Timeout, `${method}: no answer from the native host within ${timeoutMs} ms`));
+      }, timeoutMs);
+      hostPending.set(id, { resolve, reject, timer });
+    });
+  }
+  /** A response to one of our host requests: settle it. False for anything else. */
+  function settleHostRequest(message: unknown): boolean {
+    if (!isResponse(message) || typeof message.id !== "string") return false;
+    const waiter = hostPending.get(message.id);
+    if (!waiter) return false;
+    hostPending.delete(message.id);
+    clearTimeout(waiter.timer);
+    if (isErrorResponse(message)) waiter.reject(new MethodError(message.error.code, message.error.message));
+    else waiter.resolve(message.result);
+    return true;
+  }
+  function dropHostRequests(): void {
+    for (const [id, waiter] of hostPending) {
+      clearTimeout(waiter.timer);
+      // It was sent: it may have run.
+      waiter.reject(new MethodError(ErrorCodes.Internal, "the native host disconnected before answering"));
+      hostPending.delete(id);
+    }
+  }
+
+  const driver = createDriver({ tabs, overlay, emit, hostRequest, log });
 
   const guard = new SiteGuard({
     local: api.storage.local,
@@ -137,6 +177,7 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
       version: api.runtime.getManifest().version,
       browser: driver.browser,
       inputMode: driver.inputMode,
+      ...(driver.probeInput ? { inputStatus: () => driver.probeInput!() } : {}),
       allowAllSites: () => guard.allowAllSites(),
       tabs,
       input: driver.input,
@@ -183,9 +224,11 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
     log,
     onStateChange: (up) => {
       connected = up;
+      if (!up) dropHostRequests();
       updateBadge();
     },
     onMessage: (message, port) => {
+      if (settleHostRequest(message)) return;
       void control.run(message, (m) => dispatch(handlers, m)).then((response) => {
         if (!response) return;
         try {
@@ -200,12 +243,18 @@ export function startBackground(api: ExtensionApi, createDriver: (ctx: DriverCon
   });
 
   async function controlStatus(): Promise<ControlStatus> {
+    // Firefox: is trusted input (WebDriver BiDi) available? Don't hold the popup up for long.
+    if (driver.probeInput) {
+      await Promise.race([driver.probeInput().catch(() => undefined), new Promise((r) => setTimeout(r, 1_500))]);
+    }
     const { tabs: list } = await tabs.list().catch(() => ({ tabs: [] }));
     return {
       connected,
       ...control.state,
       tabs: list.map((t) => ({ id: t.id, title: t.title, url: t.url, attached: driver.isAttached(t.id) })),
       approvals: guard.pending(),
+      inputMode: driver.inputMode,
+      ...(driver.inputNote ? { inputNote: driver.inputNote } : {}),
     };
   }
 

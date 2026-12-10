@@ -1,8 +1,10 @@
 name: Release
 
 # Push a tag like v0.2.0 (matching the version in package.json) to publish a
-# GitHub Release with the tarball, the extension zip, install.sh,
-# uninstall.sh and SHA256SUMS. install.sh downloads from the latest release.
+# GitHub Release with the tarball, the Chrome extension zip, the Firefox
+# add-on (unsigned zip, and the Mozilla-signed .xpi + updates.json when the
+# AMO_JWT_ISSUER / AMO_JWT_SECRET secrets are set), install.sh, uninstall.sh
+# and SHA256SUMS. install.sh downloads from the latest release.
 on:
   push:
     tags: ["v*"]
@@ -13,7 +15,7 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
 
@@ -35,8 +37,13 @@ jobs:
       - run: npm test
 
       # Fails if the tag doesn't match the package and manifest versions.
-      - name: Package
-        run: npm run release -- --no-build
+      # Signs the Firefox add-on (unlisted) on addons.mozilla.org; without the
+      # secrets it prints why the .xpi is missing and packages the rest.
+      - name: Package and sign
+        env:
+          AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
+          AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
+        run: npm run release -- --no-build --sign-firefox
 
       - name: Publish the GitHub Release
         env:
@@ -51,3 +58,23 @@ jobs:
             --generate-notes \
             "${flags[@]}" \
             dist-release/*
+
+      # Firefox only offers to install an .xpi served as
+      # application/x-xpinstall, and GitHub serves assets with the content
+      # type they were uploaded with. Fix it if gh guessed something else.
+      - name: Check the Firefox add-on's content type
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          shopt -s nullglob
+          for xpi in dist-release/*.xpi; do
+            name="$(basename "$xpi")"
+            read -r id type < <(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" \
+              --jq ".assets[] | select(.name == \"$name\") | \"\(.id) \(.content_type)\"")
+            echo "$name: $type"
+            [[ "$type" == "application/x-xpinstall" ]] && continue
+            release_id="$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$GITHUB_REF_NAME" --jq .id)"
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/assets/$id"
+            gh api -X POST -H "Content-Type: application/x-xpinstall" --input "$xpi" \
+              "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$release_id/assets?name=$name" --jq .content_type
+          done

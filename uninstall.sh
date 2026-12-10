@@ -109,6 +109,6 @@ cat <<EOF
 
 hermes-chrome-control is uninstalled. Two things are left for you:
   - In Chrome: chrome://extensions -> Hermes Chrome Control -> Remove.
-    In Firefox: about:addons -> Hermes Firefox Control -> Remove (if you added it).
+    In Firefox: about:addons -> Hermes Control for Firefox -> Remove (if you added it).
   - Optional: the host log in ${XDG_STATE_HOME:-$HOME/.local/state}/hermes-chrome-control/.
 EOF

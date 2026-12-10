@@ -135,7 +135,7 @@ describe("browser routing", () => {
     expect(texts(result)[0]).toContain(NO_BROWSER_MESSAGE);
   });
 
-  it("finds a Chrome host on the pre-0.1.4 socket name", async () => {
+  it("finds a Chrome host on the pre-0.2.0 socket name", async () => {
     const { callTool } = await setup({ oldChromeOnly: true, firefoxUp: false });
     expect(json(await callTool("tabs_list", { browser: "chrome" }))).toMatchObject({ from: "chrome" });
     expect(json(await callTool("status"))).toMatchObject({ connected: true, socketPath: "/run/old.sock" });

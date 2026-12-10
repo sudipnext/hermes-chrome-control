@@ -204,7 +204,7 @@ describe("install.sh from a local tarball", () => {
     for (const dir of browsers) expect(existsSync(join(box.home, dir))).toBe(true);
   });
 
-  it("replaces an older version and keeps the extension at the same path", () => {
+  it("replaces an older version, keeps the extension at the same path, and says to reload", () => {
     const box = sandbox();
     mkdirSync(join(box.root, "0.0.1"), { recursive: true });
     writeFileSync(join(box.root, "0.0.1/VERSION"), "0.0.1\n");
@@ -213,6 +213,15 @@ describe("install.sh from a local tarball", () => {
     expect(r.status, r.stderr).toBe(0);
     expect(existsSync(join(box.root, "0.0.1"))).toBe(false);
     expectInstalled(box, [".config/google-chrome"]);
+    expect(r.stdout).toContain(`Updated 0.0.1 -> ${version}.`);
+    expect(r.stdout).toContain("Open chrome://extensions and click Reload on the Hermes card (or restart Chrome).");
+    // Not the first-install steps.
+    expect(r.stdout).not.toContain("Developer mode");
+    expect(r.stdout).toContain("hermes-chrome-control doctor");
+
+    const again = box.run(installSh(), ["--tarball", tarball(), "--yes", "--no-open"]);
+    expect(again.stdout).toContain(`${version} was already installed`);
+    expect(again.stdout).toContain("click Reload");
   });
 
   it("--no-hermes prints the config instead of calling hermes", () => {
@@ -268,16 +277,51 @@ describe("install.sh from a local tarball", () => {
 
 describe("install.sh downloading a release", () => {
   /** Lays out a fake releases site: <base>/latest/download/* and <base>/download/v<version>/*. */
-  function releaseSite(corrupt = false): string {
+  function releaseSite(corrupt = false, opts: { xpi?: boolean } = {}): string {
     const base = join(work, `site-${++sandboxes}`);
+    const xpiName = `hermes-chrome-control-firefox-${version}.xpi`;
     for (const dir of [join(base, "latest/download"), join(base, "download", `v${version}`)]) {
       mkdirSync(dir, { recursive: true });
       copyFileSync(join(releaseDir, "SHA256SUMS"), join(dir, "SHA256SUMS"));
       copyFileSync(tarball(), join(dir, tarballName));
       if (corrupt) writeFileSync(join(dir, tarballName), "not the release");
+      if (opts.xpi) {
+        writeFileSync(join(dir, xpiName), "signed add-on");
+        writeFileSync(join(dir, "SHA256SUMS"), `${readFileSync(join(dir, "SHA256SUMS"), "utf8")}${"0".repeat(64)}  ${xpiName}\n`);
+      }
     }
     return `file://${base}`;
   }
+
+  it("with Firefox, registers its host and offers the signed add-on from the release", () => {
+    const box = sandbox({ browsers: [".config/google-chrome", ".mozilla/firefox"] });
+    const site = releaseSite(false, { xpi: true });
+    const env = { HERMES_CHROME_CONTROL_RELEASE_URL: site };
+    const r = box.run(installSh(), ["--yes", "--no-open"], { env });
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+    const ffManifest = JSON.parse(readFileSync(join(box.home, ".mozilla/native-messaging-hosts", `${NATIVE_HOST_NAME}.json`), "utf8"));
+    expect(ffManifest.allowed_extensions).toEqual(["hermes-chrome-control@sudipnext.github.io"]);
+    const xpiUrl = `${site}/download/v${version}/hermes-chrome-control-firefox-${version}.xpi`;
+    expect(r.stdout).toContain('click "Add" when Firefox asks');
+    expect(r.stdout).toContain(xpiUrl);
+    expect(r.stdout).not.toContain("Load Temporary Add-on");
+
+    // An update from a release that had the signed add-on: Firefox updates it itself.
+    writeFileSync(join(box.root, "current/VERSION"), "0.2.0-old\n");
+    const update = box.run(installSh(), ["--yes", "--no-open"], { env });
+    expect(update.status, update.stderr).toBe(0);
+    expect(update.stdout).toContain(`Updated 0.2.0-old -> ${version}.`);
+    expect(update.stdout).toContain("Firefox updates the add-on by itself");
+    expect(update.stdout).toContain(xpiUrl);
+  });
+
+  it("with Firefox and no signed add-on in the release, explains the temporary add-on", () => {
+    const box = sandbox({ browsers: [".config/google-chrome", ".mozilla/firefox"] });
+    const r = box.run(installSh(), ["--yes", "--no-open"], { env: { HERMES_CHROME_CONTROL_RELEASE_URL: releaseSite() } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("this release has no signed add-on");
+    expect(r.stdout).toContain(join(box.root, "extension-firefox/manifest.json"));
+  });
 
   it("downloads the latest release, checks it, and installs it (curl | bash)", () => {
     const box = sandbox();

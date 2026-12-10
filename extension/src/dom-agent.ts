@@ -1262,7 +1262,13 @@ function takeDialogs(): DialogRecord[] {
   return registry.dialogs.splice(0);
 }
 
+/** Whether a click at this viewport point would open a file chooser (checked before trusted clicks). */
+function fileChooserAt(x: number, y: number): boolean {
+  return fileInputFor(hit(x, y).el) !== null;
+}
+
 const api = {
+  fileChooserAt,
   snapshot,
   token,
   refBox,

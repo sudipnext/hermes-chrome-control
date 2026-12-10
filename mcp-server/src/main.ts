@@ -34,6 +34,7 @@ async function doctor(): Promise<never> {
     mcpEntry: entry.replace(/\/[^/]+\/mcp-server\.js$/, "/current/mcp-server.js"),
     socketPath: sockets.find((s) => s.browser === "chrome")?.path ?? sockets[0]?.path ?? "",
     sockets,
+    installedVersion: SERVER_VERSION,
   });
   process.stdout.write(formatReport(checks) + "\n");
   process.exit(checks.some((c) => c.status === "fail") ? 1 : 0);

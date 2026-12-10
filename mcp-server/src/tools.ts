@@ -176,8 +176,9 @@ export function registerTools(mcpServer: McpServer, context: ToolContext): void 
     {
       description:
         "Check which browsers (Chrome, Firefox) have the Hermes extension connected. Returns connected, the " +
-        "default browser and its extension version, socket path, inputMode (trusted in Chrome; synthetic in " +
-        "Firefox: DOM events with isTrusted=false, which some apps ignore) and allowAllSites: true when the user turned on " +
+        "default browser and its extension version, socket path, inputMode (trusted in Chrome; in " +
+        "Firefox trusted when it runs with --remote-debugging-port (WebDriver BiDi), else synthetic: DOM events " +
+        "with isTrusted=false, which some apps ignore; inputNote says why) and allowAllSites: true when the user turned on " +
         "\"Allow all sites\", so actions never wait on a site approval prompt (blocked sites and password/card " +
         "fields are still refused; only the user can change it). `browsers` lists every browser.",
       inputSchema: {},
@@ -192,6 +193,7 @@ export function registerTools(mcpServer: McpServer, context: ToolContext): void 
               connected: true as const,
               extensionVersion: pong.version,
               inputMode: pong.inputMode ?? (browser === "firefox" ? "synthetic" : "trusted"),
+              ...(pong.inputNote ? { inputNote: pong.inputNote } : {}),
               allowAllSites: pong.allowAllSites === true,
               socketPath: bridge.socketPath(browser),
             };

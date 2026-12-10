@@ -31,16 +31,18 @@ It downloads the latest release, checks it against the release's `SHA256SUMS`, a
 - registers the MCP server with Hermes (`hermes mcp add chrome-control ...`), or prints
   the `config.yaml` snippet if `hermes` isn't on your PATH;
 - links `~/.local/bin/hermes-chrome-control` (for `doctor`), prints the Chrome steps
-  below, and opens `chrome://extensions`.
+  below, and opens `chrome://extensions`;
+- with Firefox, registers the host for it too and opens the signed add-on, so Firefox
+  asks "Add Hermes Control for Firefox?" (see [Install in Firefox](#install-in-firefox-1-click)).
 
 Running it again is safe. Options go after `bash -s --`, e.g.
-`curl -fsSL .../install.sh | bash -s -- --version v0.1.3 --yes`:
+`curl -fsSL .../install.sh | bash -s -- --version v0.2.0 --yes`:
 
 | Option | |
 | --- | --- |
 | `--version vX.Y.Z` | install that release instead of the latest |
 | `--no-hermes` | don't touch Hermes; print the config snippet instead |
-| `--no-open` | don't open `chrome://extensions` |
+| `--no-open` | don't open `chrome://extensions` or the Firefox add-on |
 | `--yes` | don't ask before installing |
 | `--tarball FILE` | install a release tarball you already have (`npm run release` builds one) |
 
@@ -80,10 +82,13 @@ to allow it (see [Using it](#using-it)).
 
 ## Update
 
-Run the install command again, then click the reload icon on the Hermes Chrome Control
-card in `chrome://extensions` (or restart Chrome). The extension folder stays the same,
-so there's nothing to load again. `--version vX.Y.Z` installs a specific release,
-including an older one.
+Run the install command again. It prints "Updated X -> Y": click the reload icon on the
+Hermes Chrome Control card in `chrome://extensions` (or restart Chrome). The extension
+folder stays the same, so there's nothing to load again. Until you reload, `doctor`
+warns that the connected extension is older than the installed files. Firefox updates
+the signed add-on by itself from the latest release (about:addons → gear menu → *Check
+for Updates* does it now). `--version vX.Y.Z` installs a specific release, including an
+older one.
 
 ## Uninstall
 
@@ -303,7 +308,7 @@ do:
 
 ```sh
 npm install && npm run release
-./install.sh --tarball dist-release/hermes-chrome-control-0.1.3.tar.gz
+./install.sh --tarball dist-release/hermes-chrome-control-0.2.0.tar.gz
 ```
 
 or point Chrome and Hermes straight at the checkout's `dist/` folders with
@@ -399,25 +404,34 @@ never touch your real browser profile.
   dialog, and an action that opens one returns the dialog in its result. Other calls
   on that tab fail with `dialog_open` until the `dialog` tool handles it.
 
-## Firefox (preview)
+## Firefox
 
-The same tools work in Firefox 139 or newer. A signed add-on comes with a later
-release; until then, load the build temporarily: `about:debugging#/runtime/this-firefox`
-→ "Load Temporary Add-on" → `extension-firefox/manifest.json` in the install directory
-(or `extension/dist/firefox/manifest.json` in a checkout). The installer registers the
-native host for Firefox in `~/.mozilla/native-messaging-hosts/` (macOS:
-`~/Library/Application Support/Mozilla/NativeMessagingHosts/`), and `doctor` checks it.
+The same tools work in Firefox 139 or newer.
+
+### Install in Firefox (1 click)
+
+Run the installer (above) with Firefox installed. It registers the native host in
+`~/.mozilla/native-messaging-hosts/` (macOS:
+`~/Library/Application Support/Mozilla/NativeMessagingHosts/`) and opens the release's
+signed add-on, `hermes-chrome-control-firefox-<version>.xpi`, in Firefox. Click **Add**.
+If no prompt appears (Firefox wasn't running, or `--no-open`), open the link the
+installer prints, or download the `.xpi` from the
+[latest release](https://github.com/sudipnext/hermes-chrome-control/releases/latest)
+and drop it on a Firefox window. Mozilla signs the add-on (unlisted, so it isn't on
+addons.mozilla.org), and it updates itself from GitHub Releases.
+
+The unsigned build (`extension-firefox/` in the install directory, or
+`extension/dist/firefox` in a checkout) only loads temporarily: `about:debugging#/runtime/this-firefox`
+→ "Load Temporary Add-on" → its `manifest.json`.
+
+### How Firefox differs
 
 - **What works:** every tool. Tabs in the "Hermes" group, `navigate`, `screenshot`, `get_text`,
   `js`, `read_page`/`find` with refs (same tree format as Chrome; same-origin frames
   expanded, cross-origin ones marked), and the whole safety layer: site approval, Allow
   all sites, the blocklist, the sensitive-field guard, Stop and Pause, the control bar.
-- **Synthetic input:** Firefox has no `chrome.debugger`, so `click`, `mouse_move`, `drag`,
-  `scroll`, `type`, `key` and `form_input` dispatch DOM events from a content script.
-  Pages see `isTrusted = false`, and results say `inputMode: "synthetic"` (Chrome's input
-  is trusted). Most sites work, including React/Vue controlled inputs. Some don't: a file
-  chooser can't be opened (`untrusted_input_rejected`), and canvas-only apps or pages
-  that check `isTrusted` may ignore the events. Use Chrome for those.
+- **Input, synthetic or trusted:** see [Trusted input in Firefox](#trusted-input-in-firefox).
+  Results say which was used: `inputMode: "synthetic"` or `"trusted"`.
 - **Dialogs:** an extension can't answer Firefox's `alert`/`confirm`/`prompt`, so on Hermes
   tabs they're replaced in the page. They don't block: the page gets Cancel at once, and
   the agent sees "a confirm opened … it was dismissed". Calling `dialog` before the step
@@ -425,12 +439,66 @@ native host for Firefox in `~/.mozilla/native-messaging-hosts/` (macOS:
 - **Both browsers at once:** every tool takes an optional `browser` (`"chrome"` or
   `"firefox"`). Without it, tools use the only connected browser; with both connected,
   the one you used last, and the result says which. `status` lists every browser.
-- **Snap Firefox (Ubuntu):** the snap runs native messaging hosts through the
+- **Snap Firefox (Ubuntu):** the snap can't start programs itself, so it asks the
   xdg-desktop-portal WebExtensions portal, which reads the same
-  `~/.mozilla/native-messaging-hosts/` manifest, so it needs xdg-desktop-portal with the
-  WebExtensions portal. Check with
-  `busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop | grep WebExtensions`.
-  The snap path has not been tested end to end yet.
+  `~/.mozilla/native-messaging-hosts/` manifest and starts the host outside the
+  sandbox. The first time, GNOME asks whether Firefox may start the Hermes host;
+  click **Allow** (it's remembered). The question only appears while Firefox is the
+  focused window. If Firefox started in the background, `doctor` shows Firefox as not
+  connected: click into Firefox and the add-on retries within 30 seconds. Checked with
+  snap Firefox 161 on Ubuntu (GNOME, xdg-desktop-portal 1.21), trusted input included.
+  If it never connects:
+  - check that the portal is there:
+    `busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop | grep WebExtensions`
+  - if you clicked **Deny**, forget that answer and reload the add-on:
+    `busctl --user call org.freedesktop.impl.portal.PermissionStore /org/freedesktop/impl/portal/PermissionStore org.freedesktop.impl.portal.PermissionStore Delete ss webextensions com.sudipnext.hermes_chrome_control`
+  - `journalctl --user -b | grep -i -E "native messaging|AccessDialog"` shows the
+    portal's errors ("Could not find native messaging host" means the manifest is
+    missing: run the installer again).
+
+### Trusted input in Firefox
+
+Firefox has no `chrome.debugger`, so by default `click`, `mouse_move`, `drag`, `scroll`,
+`type` and `key` dispatch DOM events from a content script. Pages see
+`isTrusted = false` (**synthetic** input). Most sites work, including React/Vue
+controlled inputs, but canvas-only apps and pages that check `isTrusted` may ignore
+the events.
+
+Start Firefox with remote debugging and Hermes upgrades to **trusted** input on its own:
+
+```bash
+firefox --remote-debugging-port 9222     # snap: snap run firefox --remote-debugging-port 9222
+```
+
+The native host finds the WebDriver BiDi endpoint (the Firefox that started it, its
+profile's `WebDriverBiDiServer.json`, then port 9222), opens a BiDi session and sends
+`input.performActions`, which pages see as real input (`isTrusted = true`). The popup
+shows "Trusted input" or "Synthetic input", and `status` reports `inputMode` with an
+`inputNote` saying why. If BiDi isn't there or the tab can't be found, the action runs
+synthetic instead; an action that may have run partway is reported as an error, never
+sent twice. `HERMES_CHROME_CONTROL_BIDI` overrides discovery: `off`, a port, or a
+`ws://` URL (set it in the environment Firefox starts in).
+
+Every check still runs in the extension first: site approval, the blocklist, the
+sensitive-field guard and the file-chooser refusal. `form_input` always sets values
+through the DOM.
+
+**Security trade-off:** with `--remote-debugging-port`, any program running as you on
+this machine can connect to `127.0.0.1:9222` and drive that Firefox completely
+(read every tab, type anywhere), not only Hermes. Firefox shows a robot icon and a
+striped address bar while it's on. Use a separate profile for it
+(`firefox --remote-debugging-port 9222 --profile ~/.hermes-firefox`) if you don't want
+that for your everyday browsing. Firefox allows one WebDriver session at a time; Hermes
+ends its session after a minute without actions so other tools can have it.
+
+| | Chrome | Firefox, synthetic | Firefox, trusted |
+|---|---|---|---|
+| click, type, key, scroll, drag, hover | trusted (CDP) | DOM events (`isTrusted = false`) | WebDriver BiDi (`isTrusted = true`) |
+| canvas apps, pages that check `isTrusted` | ✓ | may ignore input | ✓ |
+| file chooser | opens the native dialog (the agent can't pick a file) | `untrusted_input_rejected` | `untrusted_input_rejected` |
+| `alert` / `confirm` / `prompt` | blocking, answered by `dialog` | replaced, don't block | replaced, don't block |
+| `read_page` tree | accessibility tree | built from the DOM | built from the DOM |
+| setup | none | none | start Firefox with `--remote-debugging-port` |
 
 ## Status
 
