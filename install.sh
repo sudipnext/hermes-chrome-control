@@ -9,14 +9,15 @@
 # `current` symlink and the unpacked extension in .../extension), registers the
 # native messaging host with every Chrome, Chromium, Brave and Edge it finds,
 # registers the MCP server with Hermes, and prints the steps to load the
-# extension. Running it again updates or repairs the install, and says how to
-# reload the extension.
+# extension. With Firefox, it also registers the host for Firefox and opens the
+# release's signed add-on (.xpi), so installing it is one click on "Add".
+# Running it again updates or repairs the install, and says how to reload.
 #
 # Options:
 #   --version vX.Y.Z  install that release (default: the latest)
 #   --tarball FILE    install a local release tarball (from `npm run release`)
 #   --no-hermes       don't run `hermes mcp add`; print the config instead
-#   --no-open         don't open chrome://extensions at the end
+#   --no-open         don't open chrome://extensions or the Firefox add-on at the end
 #   -y, --yes         don't ask before installing
 #   -h, --help        show this help
 #
@@ -192,11 +193,22 @@ tarball_line() {
        name ~ /^hermes-chrome-control-[0-9][^\/]*\.tar\.gz$/ { print $1, name; exit }' "$1"
 }
 
+# The base URL of a release's assets: <releases>/download/<tag>, or
+# <releases>/latest/download without a tag.
+release_url() {
+  local base="${HERMES_CHROME_CONTROL_RELEASE_URL:-https://github.com/$REPO/releases}"
+  if [[ -n "$1" ]]; then printf '%s/download/%s' "$base" "$1"; else printf '%s/latest/download' "$base"; fi
+}
+
+# Whether the SHA256SUMS file $1 lists the asset $2.
+sums_list() {
+  [[ -f "$1" ]] && awk -v n="$2" '{ f = $2; sub(/^\*/, "", f) } f == n { found = 1 } END { exit !found }' "$1"
+}
+
 # Downloads SHA256SUMS and the tarball into $1; prints the tarball path.
 download_release() {
-  local dir="$1" tag="$2" base url line sum name
-  base="${HERMES_CHROME_CONTROL_RELEASE_URL:-https://github.com/$REPO/releases}"
-  if [[ -n "$tag" ]]; then url="$base/download/$tag"; else url="$base/latest/download"; fi
+  local dir="$1" tag="$2" url line sum name
+  url="$(release_url "$tag")"
   if fetch "$url/SHA256SUMS" "$dir/SHA256SUMS" 2>/dev/null; then
     line="$(tarball_line "$dir/SHA256SUMS")"
     [[ -n "$line" ]] || die "no hermes-chrome-control tarball listed in $url/SHA256SUMS"
@@ -271,6 +283,26 @@ register_hermes() {
     warn "hermes mcp add failed; add the server by hand:"
     print_hermes_config
   fi
+}
+
+# Opens the signed add-on in Firefox, which asks "Add Hermes Control for Firefox?".
+open_firefox_addon() {
+  local url="$1" bin
+  [[ $no_open -eq 0 ]] || return 0
+  case "$(os_name)" in
+    Darwin)
+      bin="$(browser_binary "/Applications/Firefox.app:$HOME/Applications/Firefox.app" || true)"
+      [[ -n "$bin" ]] || return 0
+      open -a "$bin" "$url" >/dev/null 2>&1 || true
+      ;;
+    *)
+      [[ -n "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]] || return 0
+      bin="$(browser_binary "firefox:firefox-esr" || true)"
+      [[ -n "$bin" ]] || return 0
+      # A running Firefox (the snap too) opens it in a new tab.
+      nohup "$bin" "$url" >/dev/null 2>&1 &
+      ;;
+  esac
 }
 
 open_extensions_page() {
@@ -397,6 +429,18 @@ main() {
   if [[ -f "$root/current/VERSION" ]]; then
     previous="$(tr -d '[:space:]' <"$root/current/VERSION")"
   fi
+  # The signed Firefox add-on, when the release has one (SHA256SUMS lists it).
+  # GitHub serves .xpi assets as application/x-xpinstall, so opening the URL
+  # in Firefox brings up its "Add" prompt.
+  local xpi_name="hermes-chrome-control-firefox-$version.xpi" xpi_url="" sums_file=""
+  if [[ -f "$tmp/SHA256SUMS" ]]; then
+    sums_file="$tmp/SHA256SUMS"
+  elif [[ -n "$tarball" && -f "$(dirname "$tarball")/SHA256SUMS" ]]; then
+    sums_file="$(dirname "$tarball")/SHA256SUMS"
+  fi
+  if [[ -n "$sums_file" ]] && sums_list "$sums_file" "$xpi_name"; then
+    xpi_url="$(release_url "v$version")/$xpi_name"
+  fi
 
   # 2. Unpack into <root>/<version>, point `current` at it, drop older versions.
   rm -rf "${root:?}/$version"
@@ -496,6 +540,7 @@ EOF
   register_hermes
 
   # 6. What the user does in the browsers.
+  local open_xpi=0
   if [[ -n "$previous" ]]; then
     say ""
     if [[ "$previous" == "$version" ]]; then
@@ -522,13 +567,35 @@ The extension card must show ID $EXTENSION_ID.
 Then ask Hermes: "open presenton.ai in Chrome and take a screenshot".
 EOF
   fi
-  if [[ $ff_found -eq 1 && -d "$root/extension-firefox" ]]; then
+  if [[ $ff_found -eq 1 && -n "$xpi_url" ]]; then
+    case "$previous" in
+      "" | 0.0.* | 0.1.*)
+        # Releases before 0.2.0 had no signed add-on: offer it now.
+        open_xpi=1
+        cat <<EOF
+
+Firefox (139 or newer): click "Add" when Firefox asks to add Hermes Control
+for Firefox. If it doesn't ask, open this link in Firefox:
+
+  $xpi_url
+EOF
+        ;;
+      *)
+        cat <<EOF
+
+Firefox updates the add-on by itself (about:addons -> gear menu -> Check for
+Updates does it now). Not added yet? Open this link in Firefox:
+
+  $xpi_url
+EOF
+        ;;
+    esac
+  elif [[ $ff_found -eq 1 && -d "$root/extension-firefox" ]]; then
     cat <<EOF
 
-Firefox (139 or newer): the signed add-on comes with a later release. To try
-this build now, open about:debugging#/runtime/this-firefox, click "Load
-Temporary Add-on" and pick $root/extension-firefox/manifest.json
-(it stays until Firefox restarts).
+Firefox (139 or newer): this release has no signed add-on. To try this build,
+open about:debugging#/runtime/this-firefox, click "Load Temporary Add-on" and
+pick $root/extension-firefox/manifest.json (it stays until Firefox restarts).
 EOF
   fi
   say ""
@@ -538,6 +605,7 @@ EOF
     *) say "  ($user_bin is not on your PATH; run $user_bin/hermes-chrome-control doctor)" ;;
   esac
   open_extensions_page "$first_bin"
+  [[ $open_xpi -eq 0 ]] || open_firefox_addon "$xpi_url"
 }
 
 main "$@"

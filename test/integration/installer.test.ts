@@ -293,6 +293,36 @@ describe("install.sh downloading a release", () => {
     return `file://${base}`;
   }
 
+  it("with Firefox, registers its host and offers the signed add-on from the release", () => {
+    const box = sandbox({ browsers: [".config/google-chrome", ".mozilla/firefox"] });
+    const site = releaseSite(false, { xpi: true });
+    const env = { HERMES_CHROME_CONTROL_RELEASE_URL: site };
+    const r = box.run(installSh(), ["--yes", "--no-open"], { env });
+    expect(r.status, r.stderr + r.stdout).toBe(0);
+    const ffManifest = JSON.parse(readFileSync(join(box.home, ".mozilla/native-messaging-hosts", `${NATIVE_HOST_NAME}.json`), "utf8"));
+    expect(ffManifest.allowed_extensions).toEqual(["hermes-chrome-control@sudipnext.github.io"]);
+    const xpiUrl = `${site}/download/v${version}/hermes-chrome-control-firefox-${version}.xpi`;
+    expect(r.stdout).toContain('click "Add" when Firefox asks');
+    expect(r.stdout).toContain(xpiUrl);
+    expect(r.stdout).not.toContain("Load Temporary Add-on");
+
+    // An update from a release that had the signed add-on: Firefox updates it itself.
+    writeFileSync(join(box.root, "current/VERSION"), "0.2.0-old\n");
+    const update = box.run(installSh(), ["--yes", "--no-open"], { env });
+    expect(update.status, update.stderr).toBe(0);
+    expect(update.stdout).toContain(`Updated 0.2.0-old -> ${version}.`);
+    expect(update.stdout).toContain("Firefox updates the add-on by itself");
+    expect(update.stdout).toContain(xpiUrl);
+  });
+
+  it("with Firefox and no signed add-on in the release, explains the temporary add-on", () => {
+    const box = sandbox({ browsers: [".config/google-chrome", ".mozilla/firefox"] });
+    const r = box.run(installSh(), ["--yes", "--no-open"], { env: { HERMES_CHROME_CONTROL_RELEASE_URL: releaseSite() } });
+    expect(r.status, r.stderr).toBe(0);
+    expect(r.stdout).toContain("this release has no signed add-on");
+    expect(r.stdout).toContain(join(box.root, "extension-firefox/manifest.json"));
+  });
+
   it("downloads the latest release, checks it, and installs it (curl | bash)", () => {
     const box = sandbox();
     const env = { HERMES_CHROME_CONTROL_RELEASE_URL: releaseSite() };

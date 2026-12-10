@@ -31,7 +31,9 @@ It downloads the latest release, checks it against the release's `SHA256SUMS`, a
 - registers the MCP server with Hermes (`hermes mcp add chrome-control ...`), or prints
   the `config.yaml` snippet if `hermes` isn't on your PATH;
 - links `~/.local/bin/hermes-chrome-control` (for `doctor`), prints the Chrome steps
-  below, and opens `chrome://extensions`.
+  below, and opens `chrome://extensions`;
+- with Firefox, registers the host for it too and opens the signed add-on, so Firefox
+  asks "Add Hermes Control for Firefox?" (see [Install in Firefox](#install-in-firefox-1-click)).
 
 Running it again is safe. Options go after `bash -s --`, e.g.
 `curl -fsSL .../install.sh | bash -s -- --version v0.1.3 --yes`:
@@ -40,7 +42,7 @@ Running it again is safe. Options go after `bash -s --`, e.g.
 | --- | --- |
 | `--version vX.Y.Z` | install that release instead of the latest |
 | `--no-hermes` | don't touch Hermes; print the config snippet instead |
-| `--no-open` | don't open `chrome://extensions` |
+| `--no-open` | don't open `chrome://extensions` or the Firefox add-on |
 | `--yes` | don't ask before installing |
 | `--tarball FILE` | install a release tarball you already have (`npm run release` builds one) |
 
@@ -80,10 +82,13 @@ to allow it (see [Using it](#using-it)).
 
 ## Update
 
-Run the install command again, then click the reload icon on the Hermes Chrome Control
-card in `chrome://extensions` (or restart Chrome). The extension folder stays the same,
-so there's nothing to load again. `--version vX.Y.Z` installs a specific release,
-including an older one.
+Run the install command again. It prints "Updated X -> Y": click the reload icon on the
+Hermes Chrome Control card in `chrome://extensions` (or restart Chrome). The extension
+folder stays the same, so there's nothing to load again. Until you reload, `doctor`
+warns that the connected extension is older than the installed files. Firefox updates
+the signed add-on by itself from the latest release (about:addons → gear menu → *Check
+for Updates* does it now). `--version vX.Y.Z` installs a specific release, including an
+older one.
 
 ## Uninstall
 
@@ -399,14 +404,27 @@ never touch your real browser profile.
   dialog, and an action that opens one returns the dialog in its result. Other calls
   on that tab fail with `dialog_open` until the `dialog` tool handles it.
 
-## Firefox (preview)
+## Firefox
 
-The same tools work in Firefox 139 or newer. A signed add-on comes with a later
-release; until then, load the build temporarily: `about:debugging#/runtime/this-firefox`
-→ "Load Temporary Add-on" → `extension-firefox/manifest.json` in the install directory
-(or `extension/dist/firefox/manifest.json` in a checkout). The installer registers the
-native host for Firefox in `~/.mozilla/native-messaging-hosts/` (macOS:
-`~/Library/Application Support/Mozilla/NativeMessagingHosts/`), and `doctor` checks it.
+The same tools work in Firefox 139 or newer.
+
+### Install in Firefox (1 click)
+
+Run the installer (above) with Firefox installed. It registers the native host in
+`~/.mozilla/native-messaging-hosts/` (macOS:
+`~/Library/Application Support/Mozilla/NativeMessagingHosts/`) and opens the release's
+signed add-on, `hermes-chrome-control-firefox-<version>.xpi`, in Firefox. Click **Add**.
+If no prompt appears (Firefox wasn't running, or `--no-open`), open the link the
+installer prints, or download the `.xpi` from the
+[latest release](https://github.com/sudipnext/hermes-chrome-control/releases/latest)
+and drop it on a Firefox window. Mozilla signs the add-on (unlisted, so it isn't on
+addons.mozilla.org), and it updates itself from GitHub Releases.
+
+The unsigned build (`extension-firefox/` in the install directory, or
+`extension/dist/firefox` in a checkout) only loads temporarily: `about:debugging#/runtime/this-firefox`
+→ "Load Temporary Add-on" → its `manifest.json`.
+
+### How Firefox differs
 
 - **What works:** every tool. Tabs in the "Hermes" group, `navigate`, `screenshot`, `get_text`,
   `js`, `read_page`/`find` with refs (same tree format as Chrome; same-origin frames
