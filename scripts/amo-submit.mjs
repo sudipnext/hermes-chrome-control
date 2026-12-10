@@ -11,7 +11,8 @@
 //      screenshots in docs/amo/screenshots/
 //   4. upload the add-on on the listed channel and wait for validation
 //   5. create the version (PUT /addons/addon/{guid}/) with the MIT license and
-//      docs/amo/reviewer-notes.md as approval notes, then attach the source
+//      docs/amo/reviewer-notes.md (<= 3000 characters; the full guide is
+//      reviewer-guide.md) as approval notes, then attach the source
 //   6. print the version's review status and what is left to do by hand
 //      (also to $GITHUB_STEP_SUMMARY)
 //
@@ -46,6 +47,9 @@ export function parseListing(markdown) {
   return fields;
 }
 
+/** AMO rejects version approval notes longer than this. */
+export const AMO_APPROVAL_NOTES_MAX = 3000;
+
 /** A Markdown doc as plain text for AMO (which shows text, not Markdown): drop the H1 title. */
 export function plainDoc(markdown) {
   return markdown.replace(/^# .*\n+/, "").trim();
@@ -73,6 +77,12 @@ export function loadListing(root = repoRoot) {
       .filter(Boolean)
       .map((m) => [m[1], m[2]]),
   );
+  const approvalNotes = plainDoc(readFileSync(join(docs, "reviewer-notes.md"), "utf8"));
+  if ([...approvalNotes].length > AMO_APPROVAL_NOTES_MAX) {
+    throw new Error(
+      `docs/amo/reviewer-notes.md is ${[...approvalNotes].length} characters; AMO's limit is ${AMO_APPROVAL_NOTES_MAX} (put the details in reviewer-guide.md)`,
+    );
+  }
   return {
     name: f.Name,
     slug: f.Slug,
@@ -83,7 +93,7 @@ export function loadListing(root = repoRoot) {
     supportUrl: f["Support URL"],
     license: f.License,
     privacyPolicy: plainDoc(readFileSync(join(docs, "privacy-policy.md"), "utf8")),
-    approvalNotes: plainDoc(readFileSync(join(docs, "reviewer-notes.md"), "utf8")),
+    approvalNotes,
     screenshots: screenshots.map((path) => ({ path, caption: captions[basename(path)] })),
   };
 }
@@ -231,7 +241,7 @@ async function main() {
           manual.push(`${key}: AMO refused ${JSON.stringify(fields[key])}: ${JSON.stringify(err.body[key])}`);
           delete fields[key];
         }
-        console.log(`AMO refused ${refused.join(", ")}; retrying without`);
+        console.log(`AMO refused ${refused.map((k) => `${k} (${JSON.stringify(err.body[k])})`).join(", ")}; retrying without`);
       }
     }
   }

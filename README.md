@@ -323,7 +323,8 @@ It builds the listed variant (`npm run build:amo` → `extension/dist/firefox-am
 `update_url`, which AMO rejects, no source maps, and version x.y.z.N with N from
 `AMO_LISTED_REVISION`, default 1), lints it (`npm run lint:amo`),
 uploads it on the listed channel with a `git archive` source zip and
-`docs/amo/reviewer-notes.md` as reviewer notes, and sets the listing from
+`docs/amo/reviewer-notes.md` as reviewer notes (AMO caps them at 3000 characters, so the
+full guide is `docs/amo/reviewer-guide.md`, shipped in the source zip), and sets the listing from
 `docs/amo/listing.md`, `docs/amo/privacy-policy.md` and `docs/amo/screenshots/`
 (`scripts/amo-submit.mjs`; `npm run amo:submit -- --dry-run` shows what it would send).
 The version then waits for Mozilla's review; the job summary has its status, and lists any
