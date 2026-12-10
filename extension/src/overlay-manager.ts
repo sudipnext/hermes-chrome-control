@@ -97,10 +97,12 @@ export class OverlayManager {
    */
   async hide(tabId: number): Promise<() => void> {
     const injected = this.injected.get(tabId);
-    if (!injected || !(await injected)) return () => {};
+    if (!injected) return () => {};
     const hide: OverlayVisibilityMessage = { type: OVERLAY_VISIBILITY_MESSAGE_TYPE, visible: false };
+    // An injection still under way (it waits for the document to be idle,
+    // which a pending navigation can hold up) must not hold up the capture.
     await Promise.race([
-      this.api.send(tabId, hide).catch(() => {}),
+      injected.then((ok) => ok && this.api.send(tabId, hide).catch(() => {})),
       new Promise((r) => setTimeout(r, HIDE_TIMEOUT_MS)),
     ]);
     return () => {

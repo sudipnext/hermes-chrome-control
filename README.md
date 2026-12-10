@@ -130,7 +130,10 @@ and install the host manifest into that profile. `ping.test.ts` talks to the soc
 directly; `mcp-tabs.test.ts` drives `tab_create` → `navigate` → `tabs_list` through
 the built MCP server with an MCP client; `mcp-input.test.ts` takes screenshots, clicks,
 types, scrolls and drags on a local page at devicePixelRatio 2; `mcp-page.test.ts` reads a
-form page with a hidden button and iframes, and clicks, types and fills it by ref. Both check the page
+form page with a hidden button and iframes, and clicks, types and fills it by ref;
+`mcp-overlay.test.ts` checks the agent pointer (inside the overlay's closed shadow root),
+that the agent's screenshots carry no overlay pixels, and Pause/Stop from the control bar
+and the popup. They check the page
 over a `--remote-debugging-port` DevTools connection. They use `CHROME_PATH` (default: the
 Hermes-managed Chrome for Testing) and are skipped if that binary is missing.
 Branded Google Chrome ignores `--load-extension`, so use Chrome for Testing. The tests
@@ -140,7 +143,16 @@ never touch your real browser profile.
 
 - The agent acts only on tabs in the "Hermes" tab group.
 - A control bar with a Stop button is visible on every controlled tab; Chrome's own
-  "started debugging this browser" banner also shows while attached.
+  "started debugging this browser" banner also shows while attached. The overlay
+  (control bar, animated agent pointer, a glow around the viewport while a request
+  runs) is injected only into tabs the agent has attached to, renders in a closed
+  shadow root, and is hidden while the agent takes a screenshot.
+- **Stop** (control bar or toolbar popup) answers every running and queued request
+  with a `stopped_by_user` error, detaches the debugger from all tabs, and fails the
+  agent's next call the same way so it learns about it; later calls work again.
+  **Pause** holds new requests until Resume (the MCP server's 30 s request timeout
+  still applies). The toolbar badge shows on / off / `||` (connected, disconnected,
+  paused); the popup lists the Hermes tabs and has Stop all.
 - Each site needs approval before the agent acts on it; a blocklist covers sensitive
   sites.
 - Never types passwords, card numbers or one-time codes.
