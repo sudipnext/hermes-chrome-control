@@ -4,5 +4,5 @@
     "lib": ["ES2022", "DOM", "WebWorker"],
     "types": ["chrome"]
   },
-  "include": ["src", "test"]
+  "include": ["src", "popup", "test"]
 }

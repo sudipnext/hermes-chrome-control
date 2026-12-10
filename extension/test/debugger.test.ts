@@ -94,6 +94,27 @@ describe("DebuggerSessions", () => {
     await sessions.send(1, "B");
     expect(api.attachCalls).toBe(2);
   });
+
+  it("detaches every tab, reports session ends, and refuses to attach while blocked", async () => {
+    const api = new FakeDebugger();
+    const events: string[] = [];
+    const sessions = new DebuggerSessions(api, {
+      onAttached: (t) => events.push(`attach ${t}`),
+      onEnded: (t) => events.push(`end ${t}`),
+    });
+    await Promise.all([sessions.send(1, "A"), sessions.send(2, "B")]);
+    sessions.block(new MethodError("stopped_by_user", "stopped by user"));
+    await sessions.detachAll();
+    expect(api.attached.size).toBe(0);
+    expect(sessions.attachedTabs()).toEqual([]);
+    expect(events.sort()).toEqual(["attach 1", "attach 2", "end 1", "end 2"]);
+    const err = (await sessions.send(1, "C").catch((e: unknown) => e)) as MethodError;
+    expect(err.code).toBe("stopped_by_user");
+    expect(api.attachCalls).toBe(2);
+    sessions.unblock();
+    await sessions.send(1, "C");
+    expect(api.attachCalls).toBe(3);
+  });
 });
 
 describe("imageDimensions", () => {

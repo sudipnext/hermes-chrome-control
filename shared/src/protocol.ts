@@ -61,6 +61,8 @@ export const ErrorCodes = {
   DebuggerUnavailable: "debugger_unavailable",
   /** An element ref from read_page that no longer matches the page (navigation, element removed). */
   StaleRef: "stale_ref",
+  /** The user pressed Stop (control bar or toolbar popup). */
+  StoppedByUser: "stopped_by_user",
   /** The MCP server gave up waiting for a response. */
   Timeout: "timeout",
 } as const;

@@ -31,6 +31,10 @@ export interface DebuggerApi {
 export interface DebuggerSessionsOptions {
   /** Called when a session ends for a reason other than our own detach. */
   onDetached?: (tabId: number, reason: string) => void;
+  /** A session started. */
+  onAttached?: (tabId: number) => void;
+  /** A session ended, for any reason (including our own detach). */
+  onEnded?: (tabId: number) => void;
   log?: (...args: unknown[]) => void;
 }
 
@@ -43,12 +47,15 @@ export class DebuggerSessions {
   private readonly canceled = new Set<number>();
   /** Tabs we are detaching ourselves, so onDetach doesn't treat it as external. */
   private readonly detaching = new Set<number>();
+  /** While set, attaching fails with this error (the user pressed Stop). */
+  private blocked: MethodError | null = null;
 
   private readonly onDetach: DetachListener = (source, reason) => {
     const tabId = source.tabId;
     if (tabId === undefined) return;
-    this.attached.delete(tabId);
+    const was = this.attached.delete(tabId);
     if (this.detaching.has(tabId)) return;
+    if (was) this.options.onEnded?.(tabId);
     if (reason === "canceled_by_user") this.canceled.add(tabId);
     this.options.onDetached?.(tabId, reason);
   };
@@ -62,6 +69,19 @@ export class DebuggerSessions {
 
   isAttached(tabId: number): boolean {
     return this.attached.has(tabId);
+  }
+
+  attachedTabs(): number[] {
+    return [...this.attached];
+  }
+
+  /** Refuse to attach (throwing `error`) until unblock(); sessions already attached stay. */
+  block(error: MethodError): void {
+    this.blocked = error;
+  }
+
+  unblock(): void {
+    this.blocked = null;
   }
 
   /** Milliseconds since this tab's session was attached (Infinity if unknown). */
@@ -81,6 +101,7 @@ export class DebuggerSessions {
       );
     }
     if (this.attached.has(tabId)) return;
+    if (this.blocked) throw this.blocked;
     const pending = this.attaching.get(tabId);
     if (pending) return pending;
     const attach = this.api
@@ -88,12 +109,14 @@ export class DebuggerSessions {
       .then(() => {
         this.attached.add(tabId);
         this.attachedAt.set(tabId, Date.now());
+        this.options.onAttached?.(tabId);
       })
       .catch((err: unknown) => {
         const message = err instanceof Error ? err.message : String(err);
         // Already attached by us (e.g. the worker restarted and lost its state).
         if (/already attached/i.test(message) && !/another/i.test(message)) {
           this.attached.add(tabId);
+          this.options.onAttached?.(tabId);
           return;
         }
         throw new MethodError(ErrorCodes.DebuggerUnavailable, `cannot attach the debugger to tab ${tabId}: ${message}`);
@@ -131,12 +154,18 @@ export class DebuggerSessions {
       this.options.log?.("detach failed", tabId, err);
     } finally {
       this.detaching.delete(tabId);
+      this.options.onEnded?.(tabId);
     }
+  }
+
+  /** Detach from every tab. Never throws. */
+  async detachAll(): Promise<void> {
+    await Promise.all(this.attachedTabs().map((tabId) => this.detach(tabId)));
   }
 
   /** The tab closed: Chrome detaches by itself; forget it. */
   forget(tabId: number): void {
-    this.attached.delete(tabId);
+    if (this.attached.delete(tabId)) this.options.onEnded?.(tabId);
     this.canceled.delete(tabId);
   }
 

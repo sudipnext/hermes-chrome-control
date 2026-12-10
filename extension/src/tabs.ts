@@ -73,6 +73,9 @@ export interface ChromeLike {
   };
 }
 
+/** The Hermes group's colour; kept if the user changes it. */
+export const HERMES_GROUP_COLOR = "orange";
+
 const ALLOWED_SCHEMES = new Set(["http:", "https:", "file:", "data:"]);
 
 /**
@@ -310,7 +313,7 @@ export class TabController {
         await this.api.tabs.group({ tabIds: tabId, groupId: group.id });
       } else {
         const groupId = await this.api.tabs.group({ tabIds: tabId });
-        await this.api.tabGroups.update(groupId, { title: HERMES_GROUP_TITLE, color: "orange" });
+        await this.api.tabGroups.update(groupId, { title: HERMES_GROUP_TITLE, color: HERMES_GROUP_COLOR });
         groupCreated = true;
       }
       const outcome = url === undefined ? "loaded" : await watcher.wait(tabId, timeoutMs);

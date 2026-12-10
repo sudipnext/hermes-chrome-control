@@ -49,6 +49,11 @@ export interface InputControllerOptions {
   refs?: RefResolver;
   /** Delivers pointer events to the tab's content side (the overlay). */
   notifyPointer?: (tabId: number, message: PointerMessage) => void;
+  /**
+   * Hides the tab's overlay so it stays out of screenshots; resolves once it
+   * is hidden, to a function that shows it again.
+   */
+  hideOverlay?: (tabId: number) => Promise<() => void>;
   /** Long-side limit for screenshots (default 1568). */
   maxScreenshotSide?: number;
 }
@@ -139,7 +144,13 @@ export class InputController {
   ): Promise<{ data: string; width: number; height: number }> {
     const params: Record<string, unknown> = { format, clip, fromSurface: true };
     if (format === "jpeg") params.quality = quality;
-    const { data } = await this.sessions.send<{ data: string }>(tabId, "Page.captureScreenshot", params);
+    const restore = (await this.options.hideOverlay?.(tabId).catch(() => undefined)) ?? (() => {});
+    let data: string;
+    try {
+      ({ data } = await this.sessions.send<{ data: string }>(tabId, "Page.captureScreenshot", params));
+    } finally {
+      restore();
+    }
     const size = imageDimensions(data);
     if (!size) throw new MethodError(ErrorCodes.Internal, "Chrome returned an unreadable screenshot");
     return { data, ...size };

@@ -58,7 +58,8 @@ export class CdpClient {
     });
   }
 
-  private async sessionFor(url: string): Promise<string> {
+  /** A flattened session on the page target at `url` (attached on first use). */
+  async sessionFor(url: string): Promise<string> {
     const known = this.sessions.get(url);
     if (known) return known;
     const { targetInfos } = await this.send<{ targetInfos: Array<{ targetId: string; type: string; url: string }> }>(

@@ -9,16 +9,21 @@ const outdir = join(root, "dist");
 await rm(outdir, { recursive: true, force: true });
 await mkdir(outdir, { recursive: true });
 
-await esbuild.build({
-  entryPoints: [join(root, "src/service-worker.ts")],
-  outfile: join(outdir, "service-worker.js"),
+const common = {
   bundle: true,
-  format: "esm",
   platform: "browser",
   target: "chrome116",
   sourcemap: "linked",
   logLevel: "warning",
-});
+};
+
+await Promise.all([
+  esbuild.build({ ...common, entryPoints: [join(root, "src/service-worker.ts")], outfile: join(outdir, "service-worker.js"), format: "esm" }),
+  // Injected with chrome.scripting.executeScript({ files }): a classic script.
+  esbuild.build({ ...common, entryPoints: [join(root, "src/overlay.ts")], outfile: join(outdir, "overlay.js"), format: "iife" }),
+  esbuild.build({ ...common, entryPoints: [join(root, "popup/popup.ts")], outfile: join(outdir, "popup.js"), format: "esm" }),
+]);
 
 await copyFile(join(root, "manifest.json"), join(outdir, "manifest.json"));
+await copyFile(join(root, "popup/popup.html"), join(outdir, "popup.html"));
 console.log(`extension built to ${outdir}`);

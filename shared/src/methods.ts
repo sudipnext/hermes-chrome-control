@@ -284,5 +284,52 @@ export interface PointerMessage {
   action: PointerAction;
 }
 
+/** Service worker -> overlay: show or hide the whole overlay (hidden while a screenshot is taken). */
+export const OVERLAY_VISIBILITY_MESSAGE_TYPE = "hermes:overlay-visibility";
+
+export interface OverlayVisibilityMessage {
+  type: typeof OVERLAY_VISIBILITY_MESSAGE_TYPE;
+  visible: boolean;
+}
+
+/** Service worker -> overlay: the agent's state, for the control bar and the glow. */
+export const OVERLAY_STATE_MESSAGE_TYPE = "hermes:overlay-state";
+
+export interface OverlayStateMessage {
+  type: typeof OVERLAY_STATE_MESSAGE_TYPE;
+  /** False removes the overlay (the tab is no longer controlled). */
+  controlled: boolean;
+  /** A request is running or ran moments ago: show the viewport glow. */
+  active: boolean;
+  paused: boolean;
+}
+
+/** Overlay or popup -> service worker. */
+export const CONTROL_MESSAGE_TYPE = "hermes:control";
+
+export type ControlAction = "status" | "stop" | "pause" | "resume";
+
+export interface ControlMessage {
+  type: typeof CONTROL_MESSAGE_TYPE;
+  action: ControlAction;
+}
+
+export interface ControlledTab {
+  id: number;
+  title: string;
+  url: string;
+  /** The debugger is attached (the agent has acted on it). */
+  attached: boolean;
+}
+
+/** Reply to every control message. */
+export interface ControlStatus {
+  connected: boolean;
+  paused: boolean;
+  /** Requests currently running or waiting on a pause. */
+  pending: number;
+  tabs: ControlledTab[];
+}
+
 export const DEFAULT_NAVIGATION_TIMEOUT_MS = 15_000;
 export const MAX_NAVIGATION_TIMEOUT_MS = 120_000;

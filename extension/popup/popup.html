@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Hermes Chrome Control</title>
+<style>
+  body { margin: 0; width: 320px; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #202124; }
+  header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid #e8eaed; }
+  h1 { flex: 1; margin: 0; font-size: 14px; }
+  .status { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
+  .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #9aa0a6; }
+  .status[data-state="connected"]::before { background: #188038; }
+  .status[data-state="paused"]::before { background: #f9ab00; }
+  section { padding: 10px 14px; }
+  h2 { margin: 0 0 6px; font-size: 12px; font-weight: 600; color: #5f6368; text-transform: uppercase; letter-spacing: 0.04em; }
+  ul { list-style: none; margin: 0; padding: 0; max-height: 220px; overflow: auto; }
+  li { padding: 6px 0; border-bottom: 1px solid #f1f3f4; }
+  li:last-child { border-bottom: 0; }
+  .title { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 500; }
+  .url { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #5f6368; font-size: 12px; }
+  .badge { margin-left: 4px; padding: 0 6px; border-radius: 8px; background: #fde7d3; color: #a0480b; font-size: 11px; font-weight: 600; }
+  .empty { color: #5f6368; }
+  footer { display: flex; gap: 8px; padding: 10px 14px 14px; }
+  button { flex: 1; padding: 8px; border: 0; border-radius: 6px; font: 600 13px system-ui, sans-serif; cursor: pointer; background: #e8eaed; color: #202124; }
+  button:hover { background: #dadce0; }
+  button.stop { background: #d93025; color: #fff; }
+  button.stop:hover { background: #ea4335; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Hermes</h1>
+  <span id="status" class="status" data-state="disconnected">Disconnected</span>
+</header>
+<section>
+  <h2>Controlled tabs</h2>
+  <ul id="tabs"></ul>
+  <p id="empty" class="empty" hidden>No tabs in the "Hermes" group.</p>
+</section>
+<footer>
+  <button id="pause" type="button">Pause</button>
+  <button id="stop" class="stop" type="button">Stop all</button>
+</footer>
+<script src="popup.js" type="module"></script>
+</body>
+</html>
