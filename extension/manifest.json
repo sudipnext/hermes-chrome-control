@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Hermes Chrome Control",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Lets Hermes drive this browser: tabs in the \"Hermes\" tab group only.",
   "minimum_chrome_version": "116",
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8StvlfDcoFHhQd2rJfQTxF+7dNcgV08v80P4UvYTZdLyRpYb2scPu1+uxTmc7iTeuBD76lT1KxR+Wj3m7g/dHRa8i3vnw7+CoRTB9Jkh/uGWE/5PU16e00ASBtOgC+vVwMV7BKbIO9O/rDiVeSEh21VuMAPFtrw5b+kQiiJTRBzFQIByYovZAgWIdckPvhCwhdmz0Jbz8M3h0j13qN+Cns36SKypXkwMplrLVCWt6er4JfPVwHFVm2GIxq3K6qVu69XfcQrkrjCEEUk3vBVf51kwZSYGV1v8lKsWMK5s8rW3Xt1li0ZOreSP/l9eOH7+/26RQ8LCgthBfLhNJ/dYqQIDAQAB",

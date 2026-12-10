@@ -36,7 +36,7 @@ It downloads the latest release, checks it against the release's `SHA256SUMS`, a
   asks "Add Hermes Control for Firefox?" (see [Install in Firefox](#install-in-firefox-1-click)).
 
 Running it again is safe. Options go after `bash -s --`, e.g.
-`curl -fsSL .../install.sh | bash -s -- --version v0.2.0 --yes`:
+`curl -fsSL .../install.sh | bash -s -- --version v0.2.1 --yes`:
 
 | Option | |
 | --- | --- |
@@ -308,7 +308,7 @@ do:
 
 ```sh
 npm install && npm run release
-./install.sh --tarball dist-release/hermes-chrome-control-0.2.0.tar.gz
+./install.sh --tarball dist-release/hermes-chrome-control-0.2.1.tar.gz
 ```
 
 or point Chrome and Hermes straight at the checkout's `dist/` folders with
