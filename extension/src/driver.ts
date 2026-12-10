@@ -13,12 +13,19 @@ export interface DriverContext {
   overlay: OverlayManager;
   /** Tell the MCP server about something that happened (dialogs). */
   emit(event: string, data: unknown): void;
+  /** Ask the native host something (Firefox: trusted input over WebDriver BiDi). */
+  hostRequest(method: string, params?: unknown, timeoutMs?: number): Promise<unknown>;
   log(...args: unknown[]): void;
 }
 
 export interface Driver {
   readonly browser: BrowserName;
+  /** How input reaches pages right now (Firefox: synthetic until WebDriver BiDi works). */
   readonly inputMode: InputMode;
+  /** Why input is synthetic, or where trusted input comes from. */
+  readonly inputNote?: string;
+  /** Check again how input will reach pages (status). */
+  probeInput?(): Promise<{ inputMode: InputMode; inputNote?: string }>;
   readonly input: InputHandlers;
   readonly reader: ReaderHandlers;
   readonly scripts: ScriptHandlers;

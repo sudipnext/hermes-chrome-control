@@ -32,6 +32,7 @@ const blocklistStatus = $<HTMLElement>("blocklist-status");
 const allowAll = $<HTMLInputElement>("allow-all");
 const allowAllConfirm = $<HTMLElement>("allow-all-confirm");
 const sitesOverride = $<HTMLElement>("sites-override");
+const inputModeEl = $<HTMLElement>("input-mode");
 
 let paused = false;
 
@@ -65,6 +66,16 @@ function render(status: ControlStatus | undefined): void {
   statusEl.dataset.state = state;
   statusEl.textContent = state === "disconnected" ? "Disconnected" : state === "paused" ? "Paused" : "Connected";
   pause.textContent = status.paused ? "Resume" : "Pause";
+  // Firefox: trusted (WebDriver BiDi) or synthetic input, and why.
+  inputModeEl.hidden = !status.connected || !status.inputMode || !status.inputNote;
+  if (status.inputMode && status.inputNote) {
+    const mode = document.createElement("strong");
+    mode.dataset.mode = status.inputMode;
+    mode.textContent = status.inputMode === "trusted" ? "Trusted input" : "Synthetic input";
+    const detail = status.inputMode === "trusted" ? status.inputNote : "start Firefox with --remote-debugging-port for trusted input";
+    inputModeEl.replaceChildren(mode, ` — ${detail}`);
+    inputModeEl.title = status.inputNote;
+  }
   list.replaceChildren(
     ...status.tabs.map((tab) => {
       const li = document.createElement("li");

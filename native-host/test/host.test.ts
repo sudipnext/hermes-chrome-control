@@ -6,7 +6,9 @@ import { join } from "node:path";
 import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import {
+  ErrorCodes,
   LineDecoder,
+  MethodError,
   NativeMessageDecoder,
   encodeLine,
   encodeNativeMessage,
@@ -130,6 +132,25 @@ describe("native host relay", () => {
     expect(await client.next()).toEqual({ id: 2, result: "B" });
     expect(await client.next()).toEqual({ id: 1, error: { code: "x", message: "A failed" } });
     client.socket.destroy();
+  });
+
+  it("answers extension requests through onExtensionRequest, keeping MethodError codes", async () => {
+    await host.close("restart with a handler");
+    ext = new FakeExtension();
+    host = await startHost({
+      socketPath,
+      input: ext.toHost,
+      output: ext.fromHost,
+      log: () => {},
+      onExtensionRequest: async (method, params) => {
+        if (method === "bidi.connect") return { available: true, params };
+        throw new MethodError(ErrorCodes.BidiUnavailable, "no endpoint");
+      },
+    });
+    ext.send({ id: "ext-1", method: "bidi.connect", params: { a: 1 } });
+    expect(await ext.next()).toEqual({ id: "ext-1", result: { available: true, params: { a: 1 } } });
+    ext.send({ id: "ext-2", method: "bidi.locate", params: {} });
+    expect(await ext.next()).toEqual({ id: "ext-2", error: { code: ErrorCodes.BidiUnavailable, message: "no endpoint" } });
   });
 
   it("forwards extension events to the connected client", async () => {

@@ -28,6 +28,8 @@ export interface HandlerContext {
   browser?: BrowserName;
   /** How input reaches pages (reported by ping). */
   inputMode?: InputMode;
+  /** Checks how input reaches pages now (Firefox); wins over inputMode. */
+  inputStatus?: () => Promise<{ inputMode: InputMode; inputNote?: string }>;
   /** Read-only view of the user's "Allow all sites" setting, for ping (and so the status tool). */
   allowAllSites?: () => Promise<boolean>;
   /** Omitted in tests that only exercise ping and dispatch. */
@@ -41,13 +43,16 @@ export function createHandlers(context: HandlerContext): Map<string, Handler> {
   const handlers = new Map<string, Handler>([
     [
       Methods.Ping,
-      async (): Promise<PingResult> => ({
-        pong: true,
-        version: context.version,
-        allowAllSites: (await context.allowAllSites?.()) ?? false,
-        ...(context.browser ? { browser: context.browser } : {}),
-        ...(context.inputMode ? { inputMode: context.inputMode } : {}),
-      }),
+      async (): Promise<PingResult> => {
+        const input = (await context.inputStatus?.()) ?? (context.inputMode ? { inputMode: context.inputMode } : {});
+        return {
+          pong: true,
+          version: context.version,
+          allowAllSites: (await context.allowAllSites?.()) ?? false,
+          ...(context.browser ? { browser: context.browser } : {}),
+          ...input,
+        };
+      },
     ],
   ]);
   const tabs = context.tabs;

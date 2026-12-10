@@ -11,6 +11,7 @@ import {
   isEvent,
   isRequest,
   isResponse,
+  MethodError,
   type RequestId,
 } from "@hermes-chrome-control/shared";
 import type { Logger } from "./log.js";
@@ -25,6 +26,11 @@ export interface HostOptions {
   /** Native messaging output to Chrome (process.stdout). */
   output: Writable;
   log: Logger;
+  /**
+   * Requests the extension sends to the host (Firefox: trusted input over
+   * WebDriver BiDi). A MethodError's code reaches the extension as-is.
+   */
+  onExtensionRequest?: (method: string, params: unknown) => Promise<unknown>;
 }
 
 export interface Host {
@@ -102,8 +108,19 @@ export async function startHost(options: HostOptions): Promise<Host> {
     } else if (isEvent(message)) {
       if (client) sendToClient(client, message);
     } else if (isRequest(message)) {
-      // Nothing on the host side answers extension requests yet.
-      sendToExtension(errorResponse(message.id, ErrorCodes.MethodNotFound, `unknown host method: ${message.method}`));
+      const { id, method, params } = message;
+      const handler = options.onExtensionRequest;
+      if (!handler) {
+        sendToExtension(errorResponse(id, ErrorCodes.MethodNotFound, `unknown host method: ${method}`));
+        return;
+      }
+      void handler(method, params).then(
+        (result) => sendToExtension({ id, result: result ?? null }),
+        (err: unknown) => {
+          const code = err instanceof MethodError ? err.code : ErrorCodes.Internal;
+          sendToExtension(errorResponse(id, code, err instanceof Error ? err.message : String(err)));
+        },
+      );
     } else {
       log("ignoring malformed message from extension:", message);
     }

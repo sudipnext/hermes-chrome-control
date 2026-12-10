@@ -2,8 +2,15 @@
 // scripting.executeScript and tabs.captureVisibleTab. read_page/find and
 // input run in the page agent (dom-agent.ts, injected into the isolated
 // world): a tree built from the DOM, rendered like Chrome's, and synthetic
-// DOM events (isTrusted=false). Every input result says inputMode
-// "synthetic". Trusted input over WebDriver BiDi is a later step.
+// DOM events (isTrusted=false), labelled inputMode "synthetic".
+//
+// Trusted mode: when Firefox runs with --remote-debugging-port, click,
+// mouse_move, drag, scroll, type and key go through the native host's
+// WebDriver BiDi session instead (input.performActions: isTrusted events),
+// labelled inputMode "trusted". Every check (site approval, blocklist,
+// sensitive fields, file choosers) runs here first. When BiDi isn't there,
+// or nothing was sent, the action runs synthetic; one that may have run is
+// never repeated.
 //
 // Dialogs: an extension can't answer Firefox's alert/confirm/prompt, so on
 // Hermes tabs they are replaced in the page's own world (MAIN). They don't
@@ -14,6 +21,12 @@ import {
   Events,
   KeyParseError,
   MAX_SCREENSHOT_SIDE,
+  BIDI_MARKER_ATTRIBUTE,
+  Modifier,
+  sensitiveFieldReason,
+  type BidiSourceActions,
+  type InputMode,
+  type KeyDefinition,
   POINTER_MESSAGE_TYPE,
   parseKeySequence,
   parseModifiers,
@@ -56,6 +69,7 @@ import {
   type ScreenshotParams,
   type ScreenshotResult,
 } from "@hermes-chrome-control/shared";
+import { clickActions, dragActions, keyActions, moveActions, scrollActions, typeActions } from "./bidi-actions.js";
 import { buildSnapshot, findNodes, renderSnapshot, type Box, type FrameInput, type Snapshot } from "./ax-tree.js";
 import type { DomAgent } from "./dom-agent.js";
 import { DIALOG_EVENT, type AgentFailure, type DialogRecord, type DomFrame, type DomSnapshot, type PointOut } from "./dom-protocol.js";
@@ -65,6 +79,7 @@ import { imageDimensions } from "./image-size.js";
 import { sensitiveFieldError, type TabResolver } from "./input.js";
 import { getTextLimit, getTextResult, readPageText } from "./page-reader.js";
 import { evaluateResult, parseEvaluateParams, scriptThrew } from "./scripting.js";
+import { TrustedInput } from "./trusted-input.js";
 
 /** The slice of the browser.* API the DOM driver uses. */
 export interface DomDriverApi {
@@ -265,13 +280,30 @@ function readMaxChars(value: unknown): number {
   return value;
 }
 
+/** Runs in the isolated world: set or clear the marker the host finds this tab's BiDi context by. */
+function markForBidi(attribute: string, marker: string | null): void {
+  if (marker === null) document.documentElement?.removeAttribute(attribute);
+  else document.documentElement?.setAttribute(attribute, marker);
+}
+
+/** Longer text is inserted synthetically: thousands of key presses would outlast the request timeout. */
+export const MAX_TRUSTED_TYPE_LENGTH = 2_000;
+
+const MODIFIER_KEYS: Array<[number, string]> = [
+  [Modifier.Ctrl, "Control"],
+  [Modifier.Shift, "Shift"],
+  [Modifier.Alt, "Alt"],
+  [Modifier.Meta, "Meta"],
+];
+const modifierDefs = (mask: number): KeyDefinition[] =>
+  MODIFIER_KEYS.filter(([bit]) => mask & bit).map(([, key]) => ({ key, code: `${key}Left`, windowsVirtualKeyCode: 0 }));
+
 function untrusted(message: string): MethodError {
   return new MethodError(ErrorCodes.UntrustedInputRejected, message);
 }
 
 export class DomDriver implements Driver {
   readonly browser = "firefox" as const;
-  readonly inputMode = "synthetic" as const;
   readonly unsupported = new Map<string, MethodError>();
   readonly input: InputHandlers;
   readonly reader: ReaderHandlers;
@@ -287,6 +319,7 @@ export class DomDriver implements Driver {
   private readonly dialogs = new Map<number, DialogInfo>();
   private blocked: MethodError | null = null;
   private readonly tabs: TabResolver;
+  private readonly trusted: TrustedInput;
 
   constructor(
     private readonly api: DomDriverApi,
@@ -294,6 +327,11 @@ export class DomDriver implements Driver {
     private readonly maxSide = MAX_SCREENSHOT_SIDE,
   ) {
     this.tabs = ctx.tabs;
+    this.trusted = new TrustedInput({
+      hostRequest: (method, params, timeoutMs) => ctx.hostRequest(method, params, timeoutMs),
+      mark: (tabId, marker) => this.run(tabId, markForBidi, [BIDI_MARKER_ATTRIBUTE, marker]),
+      log: ctx.log,
+    });
     this.input = {
       screenshot: (p) => this.screenshot(p),
       click: (p) => this.click(p),
@@ -318,6 +356,48 @@ export class DomDriver implements Driver {
       if (!this.controlled.has(tabId)) return;
       if (change.status === "loading" || change.status === "complete") void this.patchDialogs(tabId).catch(() => {});
     });
+  }
+
+  get inputMode(): InputMode {
+    return this.trusted.inputMode;
+  }
+
+  get inputNote(): string {
+    return this.trusted.inputNote;
+  }
+
+  probeInput(): Promise<{ inputMode: InputMode; inputNote?: string }> {
+    return this.trusted.probe();
+  }
+
+  /**
+   * Run the actions over WebDriver BiDi: true if they ran (trusted), false if
+   * nothing was sent and the caller should do the synthetic version.
+   */
+  private async viaBidi(tabId: number, build: () => BidiSourceActions[], pointerActions = true): Promise<boolean> {
+    let actions: BidiSourceActions[];
+    try {
+      actions = build();
+    } catch {
+      return false; // e.g. a key WebDriver has no value for
+    }
+    // The control bar lets the agent's pointer through while the actions run, as in Chrome.
+    const around = async <T>(run: () => Promise<T>): Promise<T> => {
+      const restore = pointerActions ? ((await this.ctx.overlay.passthrough(tabId).catch(() => undefined)) ?? (() => {})) : () => {};
+      try {
+        return await run();
+      } finally {
+        restore();
+      }
+    };
+    return this.trusted.perform(tabId, actions, around);
+  }
+
+  /** Fails like synthetic typing would when the focused field is a password, card or one-time-code field. */
+  private async assertFocusNotSensitive(tabId: number): Promise<void> {
+    const field = await this.agent<{ tag: string; type: string | null; autocomplete: string | null } | null>(tabId, "focusedField");
+    const reason = field ? sensitiveFieldReason(field) : null;
+    if (reason) throw sensitiveFieldError(reason);
   }
 
   isAttached(tabId: number): boolean {
@@ -347,6 +427,7 @@ export class DomDriver implements Driver {
   }
 
   forget(tabId: number): void {
+    this.trusted.forget(tabId);
     this.controlled.delete(tabId);
     this.geometry.delete(tabId);
     this.snapshots.delete(tabId);
@@ -741,9 +822,27 @@ export class DomDriver implements Driver {
     }
   }
 
-  private async press(tabId: number, x: number, y: number, button: MouseButton, clickCount: number, modifierMask: number) {
+  private async press(
+    tabId: number,
+    x: number,
+    y: number,
+    button: MouseButton,
+    clickCount: number,
+    modifierMask: number,
+  ): Promise<PointOut & { inputMode: InputMode }> {
     this.pointer(tabId, x, y, "click");
-    return this.agent<PointOut>(tabId, "click", { x, y, button, clickCount, modifierMask });
+    // Hermes can't drive a file chooser in either mode: refuse before clicking.
+    if (button === "left" && (await this.agent<boolean>(tabId, "fileChooserAt", x, y))) {
+      throw untrusted(
+        "this opens a file chooser, which Hermes can't drive in Firefox: ask the user to pick the file, " +
+          'or run this step in Chrome (browser: "chrome")',
+      );
+    }
+    if (await this.viaBidi(tabId, () => clickActions(x, y, button, clickCount, modifierDefs(modifierMask)))) {
+      return { x, y, inputMode: "trusted" };
+    }
+    const out = await this.agent<PointOut>(tabId, "click", { x, y, button, clickCount, modifierMask });
+    return { ...out, inputMode: "synthetic" };
   }
 
   async click(params: unknown): Promise<PointerResult> {
@@ -761,7 +860,7 @@ export class DomDriver implements Driver {
     const tabId = await this.tabId(p);
     const at = await this.point(tabId, p.x, p.y, p.ref);
     const out = await this.press(tabId, at.x, at.y, button, clickCount, modifiers);
-    return { tabId, ...at, inputMode: "synthetic", ...(out?.note ? { note: out.note } : {}) };
+    return { tabId, ...at, inputMode: out.inputMode, ...(out?.note ? { note: out.note } : {}) };
   }
 
   async mouseMove(params: unknown): Promise<PointerResult> {
@@ -769,6 +868,7 @@ export class DomDriver implements Driver {
     const tabId = await this.tabId(p);
     const at = await this.point(tabId, p.x, p.y, p.ref);
     this.pointer(tabId, at.x, at.y, "move");
+    if (await this.viaBidi(tabId, () => moveActions(at.x, at.y))) return { tabId, ...at, inputMode: "trusted" };
     await this.agent(tabId, "mouseMove", at.x, at.y);
     return { tabId, ...at, inputMode: "synthetic" };
   }
@@ -786,9 +886,13 @@ export class DomDriver implements Driver {
       from = await this.point(tabId, undefined, undefined, p.fromRef, "from", false);
     }
     this.pointer(tabId, from.x, from.y, "drag");
-    await this.agent(tabId, "drag", { x: from.x, y: from.y }, { x: to.x, y: to.y }, steps);
+    let inputMode: InputMode = "trusted";
+    if (!(await this.viaBidi(tabId, () => dragActions(from, to, steps)))) {
+      inputMode = "synthetic";
+      await this.agent(tabId, "drag", { x: from.x, y: from.y }, { x: to.x, y: to.y }, steps);
+    }
     this.pointer(tabId, to.x, to.y, "drag");
-    return { tabId, ...to, inputMode: "synthetic" };
+    return { tabId, ...to, inputMode };
   }
 
   async scroll(params: unknown): Promise<PointerResult> {
@@ -799,6 +903,7 @@ export class DomDriver implements Driver {
     const tabId = await this.tabId(p);
     const at = await this.point(tabId, p.x, p.y, p.ref);
     this.pointer(tabId, at.x, at.y, "scroll");
+    if (await this.viaBidi(tabId, () => scrollActions(at.x, at.y, deltaX, deltaY))) return { tabId, ...at, inputMode: "trusted" };
     await this.agent(tabId, "scroll", at.x, at.y, deltaX, deltaY);
     return { tabId, ...at, inputMode: "synthetic" };
   }
@@ -812,6 +917,10 @@ export class DomDriver implements Driver {
       // Focus the element the way a user would: click it.
       const at = await this.point(tabId, undefined, undefined, p.ref);
       await this.press(tabId, at.x, at.y, "left", 1, 0);
+    }
+    if (p.text.length <= MAX_TRUSTED_TYPE_LENGTH) {
+      await this.assertFocusNotSensitive(tabId);
+      if (await this.viaBidi(tabId, () => typeActions(p.text), false)) return { tabId, inputMode: "trusted" };
     }
     await this.agent(tabId, "typeText", p.text);
     return { tabId, inputMode: "synthetic" };
@@ -828,6 +937,10 @@ export class DomDriver implements Driver {
       throw err;
     }
     const tabId = await this.tabId(p);
+    // A key that types a character (no ctrl/alt/meta) is typing: same field guard.
+    const types = combos.some((c) => c.key?.text !== undefined && c.key.text !== "\r" && !(c.modifierMask & (Modifier.Ctrl | Modifier.Alt | Modifier.Meta)));
+    if (types) await this.assertFocusNotSensitive(tabId);
+    if (await this.viaBidi(tabId, () => keyActions(combos), false)) return { tabId, inputMode: "trusted" };
     await this.agent(tabId, "pressKeys", combos);
     return { tabId, inputMode: "synthetic" };
   }

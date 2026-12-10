@@ -231,6 +231,18 @@ export class TestFirefox {
     await this.bidi.send("webExtension.install", { extensionData: { type: "path", path: firefoxExtensionDir } });
   }
 
+  /**
+   * End the test's BiDi session (Firefox allows one), so the native host can
+   * open its own for trusted input. Page checks then go through the js tool.
+   */
+  async releaseBidi(): Promise<void> {
+    const bidi = this.bidi;
+    this.bidi = undefined;
+    if (!bidi) return;
+    await bidi.send("session.end").catch(() => {});
+    bidi.close();
+  }
+
   async waitForReady(timeoutMs = 30_000): Promise<void> {
     const deadline = Date.now() + timeoutMs;
     try {

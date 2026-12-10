@@ -412,12 +412,8 @@ native host for Firefox in `~/.mozilla/native-messaging-hosts/` (macOS:
   `js`, `read_page`/`find` with refs (same tree format as Chrome; same-origin frames
   expanded, cross-origin ones marked), and the whole safety layer: site approval, Allow
   all sites, the blocklist, the sensitive-field guard, Stop and Pause, the control bar.
-- **Synthetic input:** Firefox has no `chrome.debugger`, so `click`, `mouse_move`, `drag`,
-  `scroll`, `type`, `key` and `form_input` dispatch DOM events from a content script.
-  Pages see `isTrusted = false`, and results say `inputMode: "synthetic"` (Chrome's input
-  is trusted). Most sites work, including React/Vue controlled inputs. Some don't: a file
-  chooser can't be opened (`untrusted_input_rejected`), and canvas-only apps or pages
-  that check `isTrusted` may ignore the events. Use Chrome for those.
+- **Input, synthetic or trusted:** see [Trusted input in Firefox](#trusted-input-in-firefox).
+  Results say which was used: `inputMode: "synthetic"` or `"trusted"`.
 - **Dialogs:** an extension can't answer Firefox's `alert`/`confirm`/`prompt`, so on Hermes
   tabs they're replaced in the page. They don't block: the page gets Cancel at once, and
   the agent sees "a confirm opened … it was dismissed". Calling `dialog` before the step
@@ -431,6 +427,50 @@ native host for Firefox in `~/.mozilla/native-messaging-hosts/` (macOS:
   WebExtensions portal. Check with
   `busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop | grep WebExtensions`.
   The snap path has not been tested end to end yet.
+
+### Trusted input in Firefox
+
+Firefox has no `chrome.debugger`, so by default `click`, `mouse_move`, `drag`, `scroll`,
+`type` and `key` dispatch DOM events from a content script. Pages see
+`isTrusted = false` (**synthetic** input). Most sites work, including React/Vue
+controlled inputs, but canvas-only apps and pages that check `isTrusted` may ignore
+the events.
+
+Start Firefox with remote debugging and Hermes upgrades to **trusted** input on its own:
+
+```bash
+firefox --remote-debugging-port 9222     # snap: snap run firefox --remote-debugging-port 9222
+```
+
+The native host finds the WebDriver BiDi endpoint (the Firefox that started it, its
+profile's `WebDriverBiDiServer.json`, then port 9222), opens a BiDi session and sends
+`input.performActions`, which pages see as real input (`isTrusted = true`). The popup
+shows "Trusted input" or "Synthetic input", and `status` reports `inputMode` with an
+`inputNote` saying why. If BiDi isn't there or the tab can't be found, the action runs
+synthetic instead; an action that may have run partway is reported as an error, never
+sent twice. `HERMES_CHROME_CONTROL_BIDI` overrides discovery: `off`, a port, or a
+`ws://` URL (set it in the environment Firefox starts in).
+
+Every check still runs in the extension first: site approval, the blocklist, the
+sensitive-field guard and the file-chooser refusal. `form_input` always sets values
+through the DOM.
+
+**Security trade-off:** with `--remote-debugging-port`, any program running as you on
+this machine can connect to `127.0.0.1:9222` and drive that Firefox completely
+(read every tab, type anywhere), not only Hermes. Firefox shows a robot icon and a
+striped address bar while it's on. Use a separate profile for it
+(`firefox --remote-debugging-port 9222 --profile ~/.hermes-firefox`) if you don't want
+that for your everyday browsing. Firefox allows one WebDriver session at a time; Hermes
+ends its session after a minute without actions so other tools can have it.
+
+| | Chrome | Firefox, synthetic | Firefox, trusted |
+|---|---|---|---|
+| click, type, key, scroll, drag, hover | trusted (CDP) | DOM events (`isTrusted = false`) | WebDriver BiDi (`isTrusted = true`) |
+| canvas apps, pages that check `isTrusted` | ✓ | may ignore input | ✓ |
+| file chooser | opens the native dialog (the agent can't pick a file) | `untrusted_input_rejected` | `untrusted_input_rejected` |
+| `alert` / `confirm` / `prompt` | blocking, answered by `dialog` | replaced, don't block | replaced, don't block |
+| `read_page` tree | accessibility tree | built from the DOM | built from the DOM |
+| setup | none | none | start Firefox with `--remote-debugging-port` |
 
 ## Status
 

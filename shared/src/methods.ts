@@ -1,5 +1,6 @@
 // Methods the extension answers, with their params and results. The MCP server
 // calls these over the socket; the extension implements them.
+import type { InputMode } from "./protocol.js";
 
 /** Title of the tab group the agent may act in. Tabs outside it are off limits. */
 export const HERMES_GROUP_TITLE = "Hermes";
@@ -177,16 +178,22 @@ export interface PointerResult {
   y: number;
   /** The element ref acted on, when the call used one. */
   ref?: string;
-  /** "synthetic" in Firefox: the page saw isTrusted=false events. Absent in Chrome (trusted). */
-  inputMode?: "synthetic";
+  /**
+   * Firefox: "synthetic" (the page saw isTrusted=false events) or "trusted"
+   * (WebDriver BiDi). Absent in Chrome (trusted).
+   */
+  inputMode?: InputMode;
   /** Something worth knowing about the target (Firefox: e.g. a canvas that may ignore synthetic events). */
   note?: string;
 }
 
 export interface InputResult {
   tabId: number;
-  /** "synthetic" in Firefox: the page saw isTrusted=false events. Absent in Chrome (trusted). */
-  inputMode?: "synthetic";
+  /**
+   * Firefox: "synthetic" (the page saw isTrusted=false events) or "trusted"
+   * (WebDriver BiDi). Absent in Chrome (trusted).
+   */
+  inputMode?: InputMode;
 }
 
 // --- Page reading (accessibility tree) ----------------------------------------
@@ -275,8 +282,8 @@ export interface FormInputResult {
   /** The element's state afterwards: value, checked, or selected options. */
   value?: string | string[];
   checked?: boolean;
-  /** "synthetic" in Firefox. */
-  inputMode?: "synthetic";
+  /** "synthetic" in Firefox (form_input always sets values through the DOM). */
+  inputMode?: InputMode;
 }
 
 // --- JavaScript and dialogs ------------------------------------------------------
@@ -494,6 +501,10 @@ export interface ControlStatus {
   tabs: ControlledTab[];
   /** Site approval prompts waiting for the user. */
   approvals: ApprovalRequest[];
+  /** How input reaches pages (Firefox: synthetic, or trusted over WebDriver BiDi). */
+  inputMode?: InputMode;
+  /** Why input is synthetic, or where trusted input comes from. */
+  inputNote?: string;
 }
 
 export const DEFAULT_NAVIGATION_TIMEOUT_MS = 15_000;

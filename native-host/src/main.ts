@@ -6,6 +6,7 @@
 // file (HERMES_CHROME_CONTROL_LOG, default ~/.local/state/hermes-chrome-control/native-host.log).
 import { hostSockets } from "@hermes-chrome-control/shared/socket-path";
 import { browserFromLaunch } from "./browser.js";
+import { TrustedInput } from "./bidi.js";
 import { startHost } from "./host.js";
 import { defaultLogPath, fileLogger } from "./log.js";
 import { HostAlreadyRunningError } from "./socket.js";
@@ -29,9 +30,18 @@ async function main(): Promise<void> {
   const browser = browserFromLaunch(args);
   log("starting; args:", args, "browser:", browser);
   const { path: socketPath, aliases } = hostSockets(browser);
+  // Firefox: trusted input over WebDriver BiDi, when Firefox exposes it.
+  const trusted = browser === "firefox" ? new TrustedInput({ log }) : undefined;
   let host;
   try {
-    host = await startHost({ socketPath, aliasPaths: aliases, input: process.stdin, output: process.stdout, log });
+    host = await startHost({
+      socketPath,
+      aliasPaths: aliases,
+      input: process.stdin,
+      output: process.stdout,
+      log,
+      ...(trusted ? { onExtensionRequest: (method: string, params: unknown) => trusted.handle(method, params) } : {}),
+    });
   } catch (err) {
     log(err instanceof HostAlreadyRunningError ? err.message : err);
     process.exit(1);
@@ -40,6 +50,7 @@ async function main(): Promise<void> {
     process.once(signal, () => void host.close(signal));
   }
   await host.closed;
+  await trusted?.close("host exiting");
   log("exiting");
   process.exit(0);
 }

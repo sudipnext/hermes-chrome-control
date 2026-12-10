@@ -61,6 +61,9 @@
   .confirm p { margin: 0; }
   button.danger { background: #c5221f; color: #fff; }
   button.danger:hover { background: #d93025; }
+  .input-mode { margin: 0 0 8px; color: #5f6368; font-size: 12px; }
+  .input-mode strong[data-mode="trusted"] { color: #188038; }
+  .input-mode strong[data-mode="synthetic"] { color: #b06000; }
   .note { margin: 0 0 6px; padding: 6px 8px; border-radius: 6px; background: #fce8e6; color: #a50e0e; font-size: 12px; }
 </style>
 </head>
@@ -70,6 +73,7 @@
   <h1>Hermes</h1>
   <span id="status" class="status" data-state="disconnected">Disconnected</span>
 </header>
+<p id="input-mode" class="input-mode" hidden></p>
 <section class="setting">
   <label class="switch-row" for="allow-all">
     <span class="text"><strong>Allow all sites</strong> <span>— Hermes acts without asking</span></span>
