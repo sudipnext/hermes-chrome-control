@@ -13,6 +13,8 @@ export interface NativeConnectionOptions {
   hostName: string;
   connect: (hostName: string) => PortLike;
   onMessage: (message: unknown, port: PortLike) => void;
+  /** The port opened (true) or dropped (false). */
+  onStateChange?: (connected: boolean) => void;
   /** Read after a disconnect, e.g. chrome.runtime.lastError?.message. */
   lastError?: () => string | undefined;
   log?: (...args: unknown[]) => void;
@@ -31,8 +33,8 @@ export class NativeConnection {
   private delayMs: number;
   private connectedAt = 0;
   private stopped = false;
-  private readonly opts: Required<Omit<NativeConnectionOptions, "lastError">> &
-    Pick<NativeConnectionOptions, "lastError">;
+  private readonly opts: Required<Omit<NativeConnectionOptions, "lastError" | "onStateChange">> &
+    Pick<NativeConnectionOptions, "lastError" | "onStateChange">;
 
   constructor(options: NativeConnectionOptions) {
     this.opts = {
@@ -69,6 +71,7 @@ export class NativeConnection {
     const port = this.port;
     this.port = null;
     port?.disconnect();
+    if (port) this.opts.onStateChange?.(false);
   }
 
   /** Send to the host. Returns false if there is no open port. */
@@ -91,10 +94,12 @@ export class NativeConnection {
     this.port = port;
     this.connectedAt = this.opts.now();
     port.onMessage.addListener((message) => this.opts.onMessage(message, port));
+    this.opts.onStateChange?.(true);
     port.onDisconnect.addListener(() => {
       if (this.port !== port) return;
       this.port = null;
       this.opts.log("native host disconnected", this.opts.lastError?.());
+      this.opts.onStateChange?.(false);
       if (this.opts.now() - this.connectedAt >= this.opts.stableAfterMs) {
         this.delayMs = this.opts.initialDelayMs;
       }
