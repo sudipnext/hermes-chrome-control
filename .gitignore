@@ -7,3 +7,4 @@ dist/
 .worktrees/
 .test-profiles/
 e2e/artifacts/
+dist-release/

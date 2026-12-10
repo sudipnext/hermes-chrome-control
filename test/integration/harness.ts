@@ -90,7 +90,7 @@ export class TestBrowser {
     return runInstall(["--no-build", "--user-data-dir", this.profileDir]);
   }
 
-  launch(extraArgs: string[] = []): void {
+  launch(extraArgs: string[] = [], opts: { extensionDir?: string; env?: NodeJS.ProcessEnv } = {}): void {
     this.chrome = spawn(
       chromePath,
       [
@@ -99,7 +99,7 @@ export class TestBrowser {
         // binaries outside /opt and /usr.
         "--no-sandbox",
         `--user-data-dir=${this.profileDir}`,
-        `--load-extension=${extensionDir}`,
+        `--load-extension=${opts.extensionDir ?? extensionDir}`,
         "--no-first-run",
         "--no-default-browser-check",
         "--disable-gpu",
@@ -110,6 +110,7 @@ export class TestBrowser {
         // The host inherits Chrome's environment.
         env: {
           ...process.env,
+          ...opts.env,
           HERMES_CHROME_CONTROL_SOCKET: this.socketPath,
           HERMES_CHROME_CONTROL_LOG: this.logPath,
         },
