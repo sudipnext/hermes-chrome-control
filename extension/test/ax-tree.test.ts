@@ -131,7 +131,7 @@ describe("buildSnapshot + renderSnapshot", () => {
         "  - Iframe",
         '    - RootWebArea "child"',
         '      - button "Inner" [e11]',
-        "  - Iframe (frame not expanded (cross-origin or not loaded))",
+        "  - Iframe (frame not expanded: cross-origin or not loaded)",
       ].join("\n"),
     );
     expect(snap.framesNotExpanded).toBe(1);

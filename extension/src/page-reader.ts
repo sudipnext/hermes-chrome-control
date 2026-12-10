@@ -139,7 +139,7 @@ const GET_TEXT_EXPRESSION = `(() => {
     if (t.length > main.length) main = t;
   }
   // Prefer the main region unless it holds only a sliver of the page.
-  const useMain = main.length >= 200 && main.length >= body.length * 0.3;
+  const useMain = main.length > 0 && main.length >= body.length * 0.3;
   return { title: document.title, url: location.href, source: useMain ? "main" : "body", text: useMain ? main : body };
 })()`;
 

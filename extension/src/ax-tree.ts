@@ -156,7 +156,7 @@ const MAX_VALUE = 120;
 const MAX_URL = 100;
 const MAX_OPTIONS = 25;
 
-const NOT_EXPANDED = "frame not expanded (cross-origin or not loaded)";
+const NOT_EXPANDED = "frame not expanded: cross-origin or not loaded";
 
 function str(v: AXValue | undefined): string {
   const raw = v?.value;
