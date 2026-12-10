@@ -13,13 +13,16 @@ import {
 
 const NO_GROUP = -1;
 
-/** In-memory stand-in for chrome.tabs / tabGroups / windows. */
+/** In-memory stand-in for chrome.tabs / tabGroups / windows / scripting. */
 class FakeChrome implements ChromeLike {
   readonly tabMap = new Map<number, ChromeTab>();
   readonly groupMap = new Map<number, ChromeTabGroup>();
-  /** Simulate loading → complete after each navigation. */
-  autoLoad = true;
-  history = new Map<number, string[]>();
+  /** normal: loading then complete; stall: loading, never complete; ignore: nothing happens. */
+  loadMode: "normal" | "stall" | "ignore" = "normal";
+  /** Simulate pages scripts can't run in (chrome:// pages, file:// without access). */
+  scriptBlocked = false;
+  readonly history = new Map<number, { entries: string[]; index: number }>();
+  readonly calls: string[] = [];
   private nextTabId = 1;
   private nextGroupId = 100;
   private readonly updated = new Set<TabUpdatedListener>();
@@ -37,6 +40,7 @@ class FakeChrome implements ChromeLike {
       ...props,
     };
     this.tabMap.set(tab.id!, tab);
+    this.history.set(tab.id!, { entries: [tab.url ?? ""], index: 0 });
     return tab;
   }
 
@@ -50,25 +54,40 @@ class FakeChrome implements ChromeLike {
     return this.updated.size + this.removed.size;
   }
 
-  private emit(tabId: number, status: string): void {
+  private emit(tabId: number, change: { status?: string; url?: string }): void {
     const tab = this.tabMap.get(tabId);
     if (!tab) return;
-    tab.status = status;
-    for (const cb of this.updated) cb(tabId, { status }, tab);
+    if (change.status) tab.status = change.status;
+    if (change.url !== undefined) tab.url = change.url;
+    for (const cb of this.updated) cb(tabId, change, { ...tab });
   }
 
-  private startLoad(tabId: number, url: string): void {
-    const tab = this.tabMap.get(tabId)!;
-    tab.url = url;
-    if (!this.autoLoad) return;
+  /** Navigate the tab; push a history entry unless moving within history. */
+  private load(tabId: number, url: string, push: boolean): void {
+    if (this.loadMode === "ignore") return;
+    const h = this.history.get(tabId)!;
+    if (push) {
+      h.entries = [...h.entries.slice(0, h.index + 1), url];
+      h.index = h.entries.length - 1;
+    }
     setTimeout(() => {
-      this.emit(tabId, "loading");
+      this.emit(tabId, { status: "loading", url });
+      if (this.loadMode === "stall") return;
       setTimeout(() => {
         const t = this.tabMap.get(tabId);
         if (t) t.title = `Title of ${url}`;
-        this.emit(tabId, "complete");
+        this.emit(tabId, { status: "complete" });
       }, 5);
     }, 5);
+  }
+
+  private step(tabId: number, delta: number): boolean {
+    const h = this.history.get(tabId)!;
+    const target = h.index + delta;
+    if (target < 0 || target >= h.entries.length) return false;
+    h.index = target;
+    this.load(tabId, h.entries[target]!, false);
+    return true;
   }
 
   private mustGet(tabId: number): ChromeTab {
@@ -84,7 +103,8 @@ class FakeChrome implements ChromeLike {
     create: async ({ url, windowId, active }) => {
       for (const t of this.tabMap.values()) if (active) t.active = false;
       const tab = this.addTab({ windowId: windowId ?? 1, active: active ?? true, url: "" });
-      if (url) this.startLoad(tab.id!, url);
+      if (url) this.load(tab.id!, url, false);
+      this.history.set(tab.id!, { entries: [url ?? ""], index: 0 });
       return { ...tab };
     },
     group: async ({ tabIds, groupId }) => {
@@ -104,21 +124,19 @@ class FakeChrome implements ChromeLike {
         for (const t of this.tabMap.values()) t.active = false;
         tab.active = true;
       }
-      if (url) {
-        this.history.set(tabId, [...(this.history.get(tabId) ?? []), tab.url ?? ""]);
-        this.startLoad(tabId, url);
-      }
+      if (url) this.load(tabId, url, true);
       return { ...tab };
     },
+    // Like Chrome's, these refuse when the only entries are "skippable".
     goBack: async (tabId) => {
-      const previous = this.history.get(tabId)?.pop();
-      if (previous === undefined) throw new Error("Cannot find a next page in history.");
-      this.startLoad(tabId, previous);
+      this.calls.push("goBack");
+      if (!this.step(tabId, -1)) throw new Error("Cannot find a next page in history.");
     },
-    goForward: async () => {
-      throw new Error("Cannot find a next page in history.");
+    goForward: async (tabId) => {
+      this.calls.push("goForward");
+      if (!this.step(tabId, 1)) throw new Error("Cannot find a next page in history.");
     },
-    reload: async (tabId) => this.startLoad(tabId, this.mustGet(tabId).url ?? ""),
+    reload: async (tabId) => this.load(tabId, this.mustGet(tabId).url ?? "", false),
     onUpdated: { addListener: (cb) => this.updated.add(cb), removeListener: (cb) => this.updated.delete(cb) },
     onRemoved: { addListener: (cb) => this.removed.add(cb), removeListener: (cb) => this.removed.delete(cb) },
   };
@@ -133,6 +151,17 @@ class FakeChrome implements ChromeLike {
   windows: ChromeLike["windows"] = {
     update: async () => ({}),
     create: async () => ({ tabs: [] }),
+  };
+
+  scripting: ChromeLike["scripting"] = {
+    // Stands in for running historyGo(delta) in the page.
+    executeScript: async ({ target, args }) => {
+      this.calls.push("executeScript");
+      if (this.scriptBlocked) throw new Error("Cannot access contents of the page.");
+      if (this.history.get(target.tabId)!.entries.length <= 1) return [{ result: false }];
+      this.step(target.tabId, args[0]); // history.go: a no-op past either end
+      return [{ result: true }];
+    },
   };
 }
 
@@ -149,7 +178,7 @@ let chrome: FakeChrome;
 let tabs: TabController;
 function fresh() {
   chrome = new FakeChrome();
-  tabs = new TabController(chrome);
+  tabs = new TabController(chrome, { startTimeoutMs: 50, historyStartTimeoutMs: 50 });
 }
 
 afterEach(() => {
@@ -223,7 +252,7 @@ describe("TabController", () => {
     expect(result.tab).toMatchObject({ url: "data:text/html,hello", title: "Title of data:text/html,hello" });
   });
 
-  it("navigates, waits for load, and goes back", async () => {
+  it("navigates and waits for load", async () => {
     fresh();
     const { tab } = await tabs.create({ url: "https://one.example/" });
     const nav = await tabs.navigate({ tabId: tab.id, url: "https://two.example/" });
@@ -231,10 +260,53 @@ describe("TabController", () => {
       loaded: true,
       tab: { id: tab.id, url: "https://two.example/", title: "Title of https://two.example/", active: true },
     });
+    const reload = await tabs.navigate({ tabId: tab.id, action: "reload" });
+    expect(reload).toMatchObject({ loaded: true, tab: { url: "https://two.example/" } });
+  });
+
+  it("steps through history one entry at a time with history.go", async () => {
+    fresh();
+    const { tab } = await tabs.create({ url: "https://one.example/" });
+    await tabs.navigate({ tabId: tab.id, url: "https://two.example/" });
+    await tabs.navigate({ tabId: tab.id, url: "https://three.example/" });
+    const urls = [];
+    for (const action of ["back", "back", "forward"] as const) {
+      const nav = await tabs.navigate({ tabId: tab.id, action });
+      expect(nav.loaded).toBe(true);
+      urls.push(nav.tab.url);
+    }
+    expect(urls).toEqual(["https://two.example/", "https://one.example/", "https://two.example/"]);
+    expect(chrome.calls).toEqual(["executeScript", "executeScript", "executeScript"]);
+  });
+
+  it("falls back to tabs.goBack where scripts can't run", async () => {
+    fresh();
+    const { tab } = await tabs.create({ url: "https://one.example/" });
+    await tabs.navigate({ tabId: tab.id, url: "https://two.example/" });
+    chrome.scriptBlocked = true;
     const back = await tabs.navigate({ tabId: tab.id, action: "back" });
     expect(back.tab.url).toBe("https://one.example/");
-    const reload = await tabs.navigate({ tabId: tab.id, action: "reload" });
-    expect(reload.loaded).toBe(true);
+    expect(chrome.calls).toEqual(["executeScript", "goBack"]);
+    await expect(tabs.navigate({ tabId: tab.id, action: "back" })).rejects.toThrow("no page to go back to (Cannot find a next page");
+  });
+
+  it("reports when there is no page to go back or forward to", async () => {
+    fresh();
+    const { tab } = await tabs.create({ url: "https://one.example/" });
+    // Single history entry: known without waiting.
+    await expect(tabs.navigate({ tabId: tab.id, action: "back" })).rejects.toThrow("no page to go back to");
+    // At the end of a longer history: history.go does nothing, so nothing starts loading.
+    await tabs.navigate({ tabId: tab.id, url: "https://two.example/" });
+    await expect(tabs.navigate({ tabId: tab.id, action: "forward" })).rejects.toThrow("no page to go forward to");
+  });
+
+  it("reports a navigation Chrome never started", async () => {
+    fresh();
+    const { tab } = await tabs.create({});
+    chrome.loadMode = "ignore";
+    await expect(tabs.navigate({ tabId: tab.id, url: "https://x.example/" })).rejects.toThrow(
+      "Chrome did not start the navigation",
+    );
   });
 
   it("navigates the active Hermes tab when no tabId is given", async () => {
@@ -248,15 +320,9 @@ describe("TabController", () => {
   it("reports loaded=false when the page does not finish in time", async () => {
     fresh();
     const { tab } = await tabs.create({});
-    chrome.autoLoad = false;
-    const nav = await tabs.navigate({ tabId: tab.id, url: "https://slow.example/", timeoutMs: 30 });
+    chrome.loadMode = "stall";
+    const nav = await tabs.navigate({ tabId: tab.id, url: "https://slow.example/", timeoutMs: 100 });
     expect(nav.loaded).toBe(false);
-  });
-
-  it("turns a failed history step into invalid_params", async () => {
-    fresh();
-    const { tab } = await tabs.create({});
-    await expectCode(tabs.navigate({ tabId: tab.id, action: "forward" }), "invalid_params");
   });
 
   it("validates navigate params", async () => {
@@ -266,6 +332,7 @@ describe("TabController", () => {
     await expectCode(tabs.navigate({ tabId: tab.id, url: "https://a/", action: "back" }), "invalid_params");
     await expectCode(tabs.navigate({ tabId: tab.id, url: "javascript:alert(1)" }), "invalid_params");
     await expectCode(tabs.navigate({ tabId: tab.id, action: "sideways" }), "invalid_params");
+    await expect(tabs.navigate({ tabId: tab.id, url: "data:text/html,hi" })).rejects.toThrow("use tab_create");
     await expectCode(tabs.create({ url: "chrome://settings" }), "invalid_params");
   });
 

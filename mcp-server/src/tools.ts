@@ -124,7 +124,10 @@ export function registerTools(server: McpServer, { bridge, serverVersion }: Tool
         `Navigate a tab in the ${group} group to a URL, or go back, forward or reload, then wait for the page to load. ` +
         "Pass exactly one of url or action. Returns the tab and loaded=false if it was still loading at the timeout.",
       inputSchema: {
-        url: z.string().optional().describe("URL to load (http, https, file or data; a bare host gets https://, localhost gets http://)"),
+        url: z
+          .string()
+          .optional()
+          .describe("URL to load (http, https or file; a bare host gets https://, localhost gets http://). For data: URLs use tab_create."),
         action: z.enum(["back", "forward", "reload"]).optional().describe("History action instead of a URL"),
         tabId: tabId.optional().describe("Tab to navigate; defaults to the active tab of the Hermes group"),
         timeoutMs,

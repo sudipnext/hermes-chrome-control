@@ -2,27 +2,32 @@
 # Build hermes-chrome-control and register its native messaging host with
 # Google Chrome and Chromium for the current user.
 #
-# Usage: scripts/install.sh [--user-data-dir DIR] [--no-build] [--uninstall]
+# Usage: scripts/install.sh [--user-data-dir DIR] [--no-build] [--uninstall] [--print-config]
 #
 #   --user-data-dir DIR  register only for the browser profile in DIR (writes
 #                        DIR/NativeMessagingHosts/); used by tests so the real
 #                        browser config is never touched
 #   --no-build           skip `npm run build` (dist/ must already exist)
 #   --uninstall          remove the files this script wrote, then exit
+#   --print-config       only print the Hermes MCP config snippet, then exit
 #
-# Environment: NODE overrides the node binary the host is started with
-# (default: `command -v node` at install time; Chrome's PATH may not have it).
+# Environment: NODE overrides the node binary the host and the MCP server are
+# started with (default: `command -v node` at install time; the PATH Chrome and
+# Hermes start them with may not have it).
 #
-# Running it again is safe: it rewrites the same files.
+# Running it again is safe: it rewrites the same files. It never edits the
+# Hermes config: it prints the snippet to add to ~/.hermes/config.yaml.
 set -euo pipefail
 
 HOST_NAME="com.sudipnext.hermes_chrome_control"
 LAUNCHER_NAME="hermes-chrome-control-host"
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+mcp_entry="$repo_root/mcp-server/dist/main.js"
 
 user_data_dir=""
 build=1
 uninstall=0
+print_only=0
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --user-data-dir)
@@ -33,7 +38,8 @@ while [[ $# -gt 0 ]]; do
     --user-data-dir=*) user_data_dir="${1#*=}"; shift ;;
     --no-build) build=0; shift ;;
     --uninstall) uninstall=1; shift ;;
-    -h|--help) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    --print-config) print_only=1; shift ;;
+    -h|--help) sed -n '2,19p' "$0" | sed 's/^# \{0,1\}//'; exit 0 ;;
     *) echo "unknown option: $1" >&2; exit 2 ;;
   esac
 done
@@ -66,12 +72,38 @@ if [[ -z "$node_bin" || ! -x "$node_bin" ]]; then
   exit 1
 fi
 
+# Hermes reads mcp_servers from ~/.hermes/config.yaml; tools show up as
+# mcp_chrome_<tool>. YAML double-quoted strings need \ and " escaped.
+yaml_quote() {
+  local s="${1//\\/\\\\}"
+  printf '"%s"' "${s//\"/\\\"}"
+}
+
+print_hermes_config() {
+  cat <<EOF
+Hermes MCP config: add this to ~/.hermes/config.yaml (install.sh does not edit it):
+
+mcp_servers:
+  chrome:
+    command: $(yaml_quote "$node_bin")
+    args: [$(yaml_quote "$mcp_entry")]
+
+Then check it with \`hermes mcp test chrome\` and start a new Hermes session (or /reload mcp).
+EOF
+}
+
+if [[ $print_only -eq 1 ]]; then
+  print_hermes_config
+  exit 0
+fi
+
 if [[ $build -eq 1 ]]; then
   (cd "$repo_root" && npm run build)
 fi
 
 host_entry="$repo_root/native-host/dist/main.js"
 [[ -f "$host_entry" ]] || { echo "missing $host_entry; run without --no-build" >&2; exit 1; }
+[[ -f "$mcp_entry" ]] || { echo "missing $mcp_entry; run without --no-build" >&2; exit 1; }
 [[ -f "$repo_root/extension/dist/manifest.json" ]] || { echo "missing extension/dist; run without --no-build" >&2; exit 1; }
 
 # The ID Chrome derives from the manifest "key" (see scripts/gen-key.sh).
@@ -105,4 +137,6 @@ cat <<EOF
 Extension ID: $extension_id
 Load the extension: chrome://extensions → Developer mode → Load unpacked →
   $repo_root/extension/dist
+
 EOF
+print_hermes_config

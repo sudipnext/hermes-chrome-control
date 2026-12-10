@@ -39,7 +39,7 @@ interface EventLike<F> {
   removeListener(cb: F): void;
 }
 
-export type TabUpdatedListener = (tabId: number, change: { status?: string }, tab: ChromeTab) => void;
+export type TabUpdatedListener = (tabId: number, change: { status?: string; url?: string }, tab: ChromeTab) => void;
 export type TabRemovedListener = (tabId: number) => void;
 
 export interface ChromeLike {
@@ -63,6 +63,13 @@ export interface ChromeLike {
   windows: {
     update(windowId: number, props: { focused: boolean }): Promise<unknown>;
     create(props: { url?: string; focused?: boolean }): Promise<{ tabs?: ChromeTab[] } | undefined>;
+  };
+  scripting: {
+    executeScript(injection: {
+      target: { tabId: number };
+      func: (delta: number) => boolean;
+      args: [number];
+    }): Promise<Array<{ result?: unknown }>>;
   };
 }
 
@@ -120,21 +127,29 @@ function requireTabId(params: unknown): number {
 
 /**
  * Records tab load events from the moment it is created, so a load that
- * starts and finishes before wait() is called still counts. A load counts as
- * done when a tab reports status "loading" and then "complete".
+ * starts and finishes before wait() is called still counts. A load starts
+ * with status "loading" (or, for same-document navigations, a URL change) and
+ * finishes with status "complete".
  */
 class LoadWatcher {
+  private readonly started = new Set<number>();
   private readonly loading = new Set<number>();
   private readonly completed = new Set<number>();
   private readonly waiters = new Map<number, () => void>();
-  private readonly onUpdated: TabUpdatedListener = (tabId, change) => {
+  private readonly onUpdated: TabUpdatedListener = (tabId, change, tab) => {
     if (change.status === "loading") {
+      this.started.add(tabId);
       this.loading.add(tabId);
       this.completed.delete(tabId);
     } else if (change.status === "complete" && this.loading.has(tabId)) {
+      this.loading.delete(tabId);
       this.completed.add(tabId);
-      this.waiters.get(tabId)?.();
+    } else if (change.url !== undefined && !this.loading.has(tabId)) {
+      // Same-document navigation (fragment, pushState history entry).
+      this.started.add(tabId);
+      if (tab.status === "complete") this.completed.add(tabId);
     }
+    this.waiters.get(tabId)?.();
   };
   private readonly onRemoved: TabRemovedListener = (tabId) => this.waiters.get(tabId)?.();
 
@@ -143,19 +158,32 @@ class LoadWatcher {
     api.tabs.onRemoved.addListener(this.onRemoved);
   }
 
-  /** Resolves true once the tab finished loading, false on timeout or if it closed. */
-  wait(tabId: number, timeoutMs: number): Promise<boolean> {
-    if (this.completed.has(tabId)) return Promise.resolve(true);
+  /**
+   * Wait for the tab to finish loading. With `startTimeoutMs`, give up early
+   * with "not_started" if no navigation began in that time.
+   */
+  wait(tabId: number, timeoutMs: number, startTimeoutMs?: number): Promise<LoadOutcome> {
     return new Promise((resolve) => {
-      const timer = setTimeout(() => {
+      const timers: Array<ReturnType<typeof setTimeout>> = [];
+      const finish = (outcome: LoadOutcome) => {
+        for (const t of timers) clearTimeout(t);
         this.waiters.delete(tabId);
-        resolve(false);
-      }, timeoutMs);
-      this.waiters.set(tabId, () => {
-        clearTimeout(timer);
-        this.waiters.delete(tabId);
-        resolve(this.completed.has(tabId));
-      });
+        resolve(outcome);
+      };
+      const check = async () => {
+        if (this.completed.has(tabId)) return finish("loaded");
+        try {
+          await this.api.tabs.get(tabId);
+        } catch {
+          finish("closed");
+        }
+      };
+      timers.push(setTimeout(() => finish("timeout"), timeoutMs));
+      if (startTimeoutMs !== undefined && startTimeoutMs < timeoutMs) {
+        timers.push(setTimeout(() => !this.started.has(tabId) && finish("not_started"), startTimeoutMs));
+      }
+      this.waiters.set(tabId, () => void check());
+      if (this.completed.has(tabId)) finish("loaded");
     });
   }
 
@@ -165,11 +193,44 @@ class LoadWatcher {
   }
 }
 
+type LoadOutcome = "loaded" | "timeout" | "not_started" | "closed";
+
+/**
+ * Runs in the page: history.go(delta), or false when the tab's history has a
+ * single entry. (navigation.canGoBack can't decide this: it only sees
+ * same-origin entries.) Otherwise history.go silently does nothing when there
+ * is no entry that way, which navigate detects as a navigation that never
+ * started.
+ */
+function historyGo(delta: number): boolean {
+  if (history.length <= 1) return false;
+  history.go(delta);
+  return true;
+}
+
+/** How long a navigation may take to begin before it counts as not happening. */
+const DEFAULT_START_TIMEOUT_MS = 5_000;
+/** Same for back/forward, which start at once or (no such entry) never. */
+const DEFAULT_HISTORY_START_TIMEOUT_MS = 1_500;
+
+export interface TabControllerOptions {
+  startTimeoutMs?: number;
+  historyStartTimeoutMs?: number;
+}
+
 export class TabController {
   /** Serialises tabs.create so two calls can't each create a "Hermes" group. */
   private createQueue: Promise<unknown> = Promise.resolve();
+  private readonly startTimeoutMs: number;
+  private readonly historyStartTimeoutMs: number;
 
-  constructor(private readonly api: ChromeLike) {}
+  constructor(
+    private readonly api: ChromeLike,
+    options: TabControllerOptions = {},
+  ) {
+    this.startTimeoutMs = options.startTimeoutMs ?? DEFAULT_START_TIMEOUT_MS;
+    this.historyStartTimeoutMs = options.historyStartTimeoutMs ?? DEFAULT_HISTORY_START_TIMEOUT_MS;
+  }
 
   private async hermesGroups(): Promise<ChromeTabGroup[]> {
     const groups = await this.api.tabGroups.query({ title: HERMES_GROUP_TITLE });
@@ -240,8 +301,9 @@ export class TabController {
         await this.api.tabGroups.update(groupId, { title: HERMES_GROUP_TITLE, color: "orange" });
         groupCreated = true;
       }
-      const loaded = url === undefined ? true : await watcher.wait(tabId, timeoutMs);
-      return { tab: toInfo(await this.api.tabs.get(tabId)), loaded, groupCreated };
+      const outcome = url === undefined ? "loaded" : await watcher.wait(tabId, timeoutMs);
+      if (outcome === "closed") throw new MethodError(ErrorCodes.TabNotFound, `tab ${tabId} closed while loading`);
+      return { tab: toInfo(await this.api.tabs.get(tabId)), loaded: outcome === "loaded", groupCreated };
     } finally {
       watcher.dispose();
     }
@@ -280,6 +342,34 @@ export class TabController {
     );
   }
 
+  /**
+   * Go back or forward one entry with the page's own history.go().
+   * chrome.tabs.goBack/goForward skip entries Chrome marks as skippable for
+   * the back button (pages the user never interacted with, which is every
+   * page the agent opened), so they jump too far or report "no page in
+   * history" when there is one. They are only the fallback for pages
+   * scripts can't run in (data:, chrome://, the Web Store), where a step can
+   * still skip entries. TODO: use CDP Page.navigateToHistoryEntry once the
+   * debugger attach lands.
+   */
+  private async historyStep(tabId: number, delta: -1 | 1): Promise<void> {
+    let results: Array<{ result?: unknown }>;
+    try {
+      results = await this.api.scripting.executeScript({ target: { tabId }, func: historyGo, args: [delta] });
+    } catch {
+      try {
+        await (delta < 0 ? this.api.tabs.goBack(tabId) : this.api.tabs.goForward(tabId));
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        throw new MethodError(ErrorCodes.InvalidParams, `no page to go ${delta < 0 ? "back" : "forward"} to (${reason})`);
+      }
+      return;
+    }
+    if (results[0]?.result === false) {
+      throw new MethodError(ErrorCodes.InvalidParams, `no page to go ${delta < 0 ? "back" : "forward"} to`);
+    }
+  }
+
   async navigate(params: unknown): Promise<NavigateResult> {
     const p = (params ?? {}) as NavigateParams;
     if ((p.url === undefined) === (p.action === undefined)) {
@@ -289,6 +379,10 @@ export class TabController {
       throw new MethodError(ErrorCodes.InvalidParams, `unknown action: ${String(p.action)}`);
     }
     const url = p.url === undefined ? undefined : normalizeUrl(p.url);
+    if (url?.startsWith("data:")) {
+      // chrome.tabs.update silently ignores data: URLs.
+      throw new MethodError(ErrorCodes.InvalidParams, "Chrome only opens data: URLs in a new tab; use tab_create");
+    }
     const tab = p.tabId === undefined ? await this.defaultTab() : await this.hermesTab(requireTabId(p));
     const tabId = tab.id!;
     const timeoutMs = clampTimeout(p.timeoutMs);
@@ -297,21 +391,28 @@ export class TabController {
     try {
       try {
         if (url !== undefined) await this.api.tabs.update(tabId, { url });
-        else if (p.action === "back") await this.api.tabs.goBack(tabId);
-        else if (p.action === "forward") await this.api.tabs.goForward(tabId);
+        else if (p.action === "back") await this.historyStep(tabId, -1);
+        else if (p.action === "forward") await this.historyStep(tabId, 1);
         else await this.api.tabs.reload(tabId);
       } catch (err) {
+        if (err instanceof MethodError) throw err;
         const message = err instanceof Error ? err.message : String(err);
         throw new MethodError(ErrorCodes.InvalidParams, `navigation failed: ${message}`);
       }
-      const loaded = await watcher.wait(tabId, timeoutMs);
-      let after: ChromeTab;
-      try {
-        after = await this.api.tabs.get(tabId);
-      } catch {
+      const historyStep = p.action === "back" || p.action === "forward";
+      const outcome = await watcher.wait(
+        tabId,
+        timeoutMs,
+        historyStep ? this.historyStartTimeoutMs : this.startTimeoutMs,
+      );
+      if (outcome === "closed") {
         throw new MethodError(ErrorCodes.TabNotFound, `tab ${tabId} closed during navigation`);
       }
-      return { tab: toInfo(after), loaded };
+      if (outcome === "not_started") {
+        const what = historyStep ? `no page to go ${p.action} to` : "Chrome did not start the navigation";
+        throw new MethodError(ErrorCodes.InvalidParams, what);
+      }
+      return { tab: toInfo(await this.api.tabs.get(tabId)), loaded: outcome === "loaded" };
     } finally {
       watcher.dispose();
     }
