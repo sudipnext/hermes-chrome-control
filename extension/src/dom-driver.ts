@@ -366,8 +366,8 @@ export class DomDriver implements Driver {
     return this.trusted.inputNote;
   }
 
-  probeInput(): Promise<{ inputMode: InputMode; inputNote?: string }> {
-    return this.trusted.probe();
+  probeInput(waitMs: number): Promise<{ inputMode: InputMode; inputNote?: string }> {
+    return this.trusted.status(waitMs);
   }
 
   /**

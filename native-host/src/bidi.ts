@@ -324,6 +324,30 @@ export class BidiConnection {
   }
 }
 
+/** Connect to one endpoint and start a Firefox session there; closes the socket if that fails. */
+async function openSession(url: string, Ctor: WebSocketCtor): Promise<{ conn: BidiConnection; browserVersion: string }> {
+  const conn = await BidiConnection.open(url, Ctor);
+  try {
+    const { capabilities } = (await conn.send(
+      "session.new",
+      // Never answer the user's own alert/confirm/prompt dialogs.
+      { capabilities: { alwaysMatch: { unhandledPromptBehavior: { default: "ignore" } } } },
+      CONNECT_TIMEOUT_MS * 2,
+    )) as { capabilities?: { browserName?: string; browserVersion?: string } };
+    if (capabilities?.browserName !== "firefox") throw new Error(`not Firefox (${capabilities?.browserName ?? "unknown"})`);
+    return { conn, browserVersion: capabilities.browserVersion ?? "" };
+  } catch (err) {
+    conn.close();
+    throw err;
+  }
+}
+
+/** End a session we won't use, so that Firefox can give one to someone else. */
+async function endSession(conn: BidiConnection): Promise<void> {
+  await conn.send("session.end", {}, 1_000).catch(() => {});
+  conn.close();
+}
+
 export interface TrustedInputOptions {
   log: Logger;
   discover?: () => string[];
@@ -382,41 +406,46 @@ export class TrustedInput {
   }
 
   private async open(): Promise<BidiConnectResult> {
-    if (!this.Ctor) return this.unavailable("this Node.js has no WebSocket (needs Node 22 or newer)");
-    const tried: string[] = [];
-    for (const url of this.discover()) {
-      let conn: BidiConnection | null = null;
-      try {
-        conn = await BidiConnection.open(url, this.Ctor);
-        const { capabilities } = (await conn.send(
-          "session.new",
-          // Never answer the user's own alert/confirm/prompt dialogs.
-          { capabilities: { alwaysMatch: { unhandledPromptBehavior: { default: "ignore" } } } },
-          CONNECT_TIMEOUT_MS * 2,
-        )) as { capabilities?: { browserName?: string; browserVersion?: string } };
-        if (capabilities?.browserName !== "firefox") throw new Error(`not Firefox (${capabilities?.browserName ?? "unknown"})`);
-        this.conn = conn;
-        this.endpoint = url;
-        this.browserVersion = capabilities.browserVersion ?? "";
-        this.lastFailure = null;
-        this.opts.log(`trusted input: WebDriver BiDi session on ${url} (Firefox ${this.browserVersion})`);
-        this.touch();
-        return { available: true, endpoint: url, browserVersion: this.browserVersion };
-      } catch (err) {
-        conn?.close();
-        tried.push(`${url}: ${err instanceof Error ? err.message : String(err)}`);
+    const Ctor = this.Ctor;
+    if (!Ctor) return this.unavailable("this Node.js has no WebSocket (needs Node 22 or newer)");
+    const started = this.now();
+    const urls = this.discover();
+    if (urls.length === 0) return this.unavailable("turned off (HERMES_CHROME_CONTROL_BIDI)");
+    // Every endpoint at once, so a dead or slow one doesn't hold up the rest:
+    // the first Firefox session wins, and any that open later are ended.
+    let won = false;
+    const attempts = urls.map(async (url) => {
+      const opened = await openSession(url, Ctor);
+      if (won) {
+        void endSession(opened.conn);
+        throw new Error("another endpoint answered first");
       }
+      won = true;
+      return { url, ...opened };
+    });
+    let winner: { url: string; conn: BidiConnection; browserVersion: string };
+    try {
+      winner = await Promise.any(attempts);
+    } catch (err) {
+      const errors = err instanceof AggregateError ? err.errors : [err];
+      const tried = urls.map((url, i) => `${url}: ${errors[i] instanceof Error ? errors[i].message : String(errors[i])}`);
+      return this.unavailable(
+        `no usable WebDriver BiDi endpoint (start Firefox with --remote-debugging-port): ${tried.join("; ")}`,
+        this.now() - started,
+      );
     }
-    return this.unavailable(
-      tried.length === 0
-        ? "turned off (HERMES_CHROME_CONTROL_BIDI)"
-        : `no usable WebDriver BiDi endpoint (start Firefox with --remote-debugging-port): ${tried.join("; ")}`,
-    );
+    this.conn = winner.conn;
+    this.endpoint = winner.url;
+    this.browserVersion = winner.browserVersion;
+    this.lastFailure = null;
+    this.opts.log(`trusted input: WebDriver BiDi session on ${winner.url} (Firefox ${this.browserVersion})`);
+    this.touch();
+    return { available: true, endpoint: winner.url, browserVersion: this.browserVersion };
   }
 
-  private unavailable(reason: string): BidiConnectResult {
+  private unavailable(reason: string, tookMs?: number): BidiConnectResult {
     this.lastFailure = { at: this.now(), reason };
-    this.opts.log("trusted input unavailable:", reason);
+    this.opts.log(`trusted input unavailable${tookMs === undefined ? "" : ` (checked in ${tookMs} ms)`}:`, reason);
     return { available: false, reason };
   }
 

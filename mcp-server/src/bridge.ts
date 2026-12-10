@@ -4,6 +4,7 @@
 import { createConnection } from "node:net";
 import type { Duplex } from "node:stream";
 import {
+  BROWSER_LABELS,
   ErrorCodes,
   FrameTooLargeError,
   LineDecoder,
@@ -11,11 +12,17 @@ import {
   isErrorResponse,
   isEvent,
   isResponse,
+  type BrowserName,
   type Message,
 } from "@hermes-chrome-control/shared";
 
-export const NOT_CONNECTED_MESSAGE =
-  "Chrome extension not connected: open Chrome with the Hermes extension enabled";
+/** "Chrome extension not connected: ..." (or Firefox's). */
+export function notConnectedMessage(browser: BrowserName): string {
+  const label = BROWSER_LABELS[browser];
+  return `${label} extension not connected: open ${label} with the Hermes extension enabled`;
+}
+
+export const NOT_CONNECTED_MESSAGE = notConnectedMessage("chrome");
 
 export const DEFAULT_REQUEST_TIMEOUT_MS = 30_000;
 const DEFAULT_CONNECT_TIMEOUT_MS = 3_000;
@@ -38,6 +45,8 @@ export interface BridgeOptions {
   connect?: Connector;
   requestTimeoutMs?: number;
   log?: (...args: unknown[]) => void;
+  /** The browser at the other end, named in error messages. Default: chrome. */
+  browser?: BrowserName;
 }
 
 export type EventListener = (event: string, data: unknown) => void;
@@ -52,12 +61,14 @@ interface Pending {
 export function connectUnixSocket(
   socketPath: string,
   timeoutMs: number = DEFAULT_CONNECT_TIMEOUT_MS,
+  browser: BrowserName = "chrome",
 ): Promise<Duplex> {
+  const notConnected = notConnectedMessage(browser);
   return new Promise((resolve, reject) => {
     const socket = createConnection(socketPath);
     const timer = setTimeout(() => {
       socket.destroy();
-      reject(new BridgeError(ErrorCodes.ExtensionDisconnected, `${NOT_CONNECTED_MESSAGE} (connect timed out)`));
+      reject(new BridgeError(ErrorCodes.ExtensionDisconnected, `${notConnected} (connect timed out)`));
     }, timeoutMs);
     socket.once("connect", () => {
       clearTimeout(timer);
@@ -68,7 +79,7 @@ export function connectUnixSocket(
       clearTimeout(timer);
       // ENOENT: no socket file (host not running). ECONNREFUSED: stale file.
       const detail = err.code === "ENOENT" || err.code === "ECONNREFUSED" ? "" : ` (${err.message})`;
-      reject(new BridgeError(ErrorCodes.ExtensionDisconnected, `${NOT_CONNECTED_MESSAGE}${detail}`));
+      reject(new BridgeError(ErrorCodes.ExtensionDisconnected, `${notConnected}${detail}`));
     });
   });
 }
@@ -82,6 +93,8 @@ export class SocketBridge {
   private readonly requestTimeoutMs: number;
   private readonly log: (...args: unknown[]) => void;
   private readonly eventListeners = new Set<EventListener>();
+  /** "Chrome" or "Firefox", for error messages. */
+  private readonly label: string;
 
   /** Listen for events from the extension (other than the host's error events). */
   onEvent(listener: EventListener): () => void {
@@ -90,7 +103,8 @@ export class SocketBridge {
   }
 
   constructor(private readonly options: BridgeOptions) {
-    this.connect = options.connect ?? ((path) => connectUnixSocket(path));
+    this.label = BROWSER_LABELS[options.browser ?? "chrome"];
+    this.connect = options.connect ?? ((path) => connectUnixSocket(path, undefined, options.browser));
     this.requestTimeoutMs = options.requestTimeoutMs ?? DEFAULT_REQUEST_TIMEOUT_MS;
     this.log = options.log ?? (() => {});
   }
@@ -126,12 +140,12 @@ export class SocketBridge {
     const timeoutMs = opts.timeoutMs ?? this.requestTimeoutMs;
     return new Promise<R>((resolve, reject) => {
       if (socket.destroyed || !socket.writable) {
-        reject(new BridgeError(ErrorCodes.ExtensionDisconnected, NOT_CONNECTED_MESSAGE));
+        reject(new BridgeError(ErrorCodes.ExtensionDisconnected, notConnectedMessage(this.options.browser ?? "chrome")));
         return;
       }
       const timer = setTimeout(() => {
         this.pending.delete(id);
-        reject(new BridgeError(ErrorCodes.Timeout, `no response to ${method} from the Chrome extension within ${timeoutMs} ms`));
+        reject(new BridgeError(ErrorCodes.Timeout, `no response to ${method} from the ${this.label} extension within ${timeoutMs} ms`));
       }, timeoutMs);
       this.pending.set(id, { resolve: resolve as (r: unknown) => void, reject, timer });
       socket.write(line);
@@ -190,7 +204,7 @@ export class SocketBridge {
         closeReason ??
           new BridgeError(
             ErrorCodes.ExtensionDisconnected,
-            "Chrome extension disconnected (Chrome closed or the extension was reloaded); retry once it is back",
+            `${this.label} extension disconnected (${this.label} closed or the extension was reloaded); retry once it is back`,
           ),
       );
     });
@@ -212,7 +226,7 @@ export class SocketBridge {
       if (data.code === "busy") {
         return new BridgeError(
           "busy",
-          "another MCP client is already connected to the Chrome extension; close the other Hermes session using it",
+          `another MCP client is already connected to the ${this.label} extension; close the other Hermes session using it`,
         );
       }
       return new BridgeError(data.code ?? ErrorCodes.Internal, data.message ?? "native host error");

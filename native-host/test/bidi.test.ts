@@ -87,12 +87,18 @@ describe("discoverEndpoints", () => {
 
 /** A fake BiDi endpoint: answers commands through `reply`. */
 function fakeSocket(reply: (method: string, params: any) => { result?: unknown; error?: string } | "refuse") {
-  const sent: Array<{ method: string; params: any }> = [];
+  const sent: Array<{ method: string; params: any; url: string }> = [];
+  const sockets: Array<{ url: string; closed: boolean }> = [];
   class FakeWs {
     readyState = 1;
+    closed = false;
     private listeners: Record<string, Array<(ev: { data?: unknown }) => void>> = {};
     constructor(readonly url: string) {
-      queueMicrotask(() => this.emit(url.includes("dead") ? "error" : "open", {}));
+      sockets.push(this);
+      // "dead" refuses the connection, "hang" never answers, "late" opens after the others.
+      if (url.includes("hang")) return;
+      if (url.includes("late")) setTimeout(() => this.emit("open", {}), 20);
+      else queueMicrotask(() => this.emit(url.includes("dead") ? "error" : "open", {}));
     }
     addEventListener(type: string, fn: (ev: { data?: unknown }) => void) {
       (this.listeners[type] ??= []).push(fn);
@@ -102,25 +108,57 @@ function fakeSocket(reply: (method: string, params: any) => { result?: unknown; 
     }
     send(data: string) {
       const { id, method, params } = JSON.parse(data);
-      sent.push({ method, params });
+      sent.push({ method, params, url: this.url });
       const r = reply(method, params);
       if (r === "refuse") return;
       const msg = r.error ? { id, type: "error", error: r.error, message: "nope" } : { id, type: "success", result: r.result ?? {} };
       queueMicrotask(() => this.emit("message", { data: JSON.stringify(msg) }));
     }
-    close() {}
+    close() {
+      this.closed = true;
+    }
   }
-  return { sent, WebSocket: FakeWs };
+  return { sent, sockets, WebSocket: FakeWs };
 }
 
 describe("TrustedInput (host)", () => {
   const firefoxSession = { result: { capabilities: { browserName: "firefox", browserVersion: "162.0" } } };
 
-  it("tries endpoints in order and reports the one that works", async () => {
+  it("tries endpoints and reports the one that works", async () => {
     const { WebSocket } = fakeSocket((m) => (m === "session.new" ? firefoxSession : {}));
     const t = new TrustedInput({ log: () => {}, WebSocket, discover: () => ["ws://dead/session", "ws://ok/session"] });
     expect(await t.connect()).toEqual({ available: true, endpoint: "ws://ok/session", browserVersion: "162.0" });
     await t.close();
+  });
+
+  it("tries endpoints in parallel: a hanging one doesn't hold up the working one, and later sessions are ended", async () => {
+    const { sent, sockets, WebSocket } = fakeSocket((m) => (m === "session.new" ? firefoxSession : {}));
+    const t = new TrustedInput({
+      log: () => {},
+      WebSocket,
+      discover: () => ["ws://hang/session", "ws://dead/session", "ws://ok/session", "ws://late/session"],
+    });
+    const started = Date.now();
+    expect(await t.connect()).toMatchObject({ available: true, endpoint: "ws://ok/session" });
+    expect(Date.now() - started).toBeLessThan(1_000); // the hanging endpoint's timeout is 2 s
+    await new Promise((r) => setTimeout(r, 60)); // "late" opens and starts a session too
+    const byUrl = (part: string) => sockets.find((s) => s.url.includes(part))!;
+    // "late" opened a session after "ok" won: that session is ended and closed.
+    expect(byUrl("late").closed).toBe(true);
+    expect(sent.filter((s) => s.url.includes("late")).map((s) => s.method)).toEqual(["session.new", "session.end"]);
+    expect(byUrl("ok").closed).toBe(false);
+    await t.close();
+  });
+
+  it("names every endpoint it tried when none works", async () => {
+    const logs: string[] = [];
+    const { sockets, WebSocket } = fakeSocket((m) => (m === "session.new" ? { result: { capabilities: { browserName: "chrome" } } } : {}));
+    const t = new TrustedInput({ log: (...a) => logs.push(a.join(" ")), WebSocket, discover: () => ["ws://dead/session", "ws://other/session"] });
+    const r = await t.connect();
+    expect(r.available).toBe(false);
+    expect(r.reason).toMatch(/ws:\/\/dead\/session: can't connect.*; ws:\/\/other\/session: not Firefox \(chrome\)/);
+    expect(sockets.find((s) => s.url.includes("other"))?.closed).toBe(true);
+    expect(logs.at(-1)).toMatch(/trusted input unavailable \(checked in \d+ ms\)/);
   });
 
   it("is unavailable with a reason when the session is refused, and remembers that for a moment", async () => {

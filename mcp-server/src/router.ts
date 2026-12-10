@@ -5,7 +5,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { BROWSERS, BROWSER_LABELS, ErrorCodes, Events, type BrowserName } from "@hermes-chrome-control/shared";
 import type { ClientSocket } from "@hermes-chrome-control/shared/socket-path";
-import { BridgeError, NOT_CONNECTED_MESSAGE, SocketBridge, connectUnixSocket, type Connector, type EventListener } from "./bridge.js";
+import { BridgeError, SocketBridge, connectUnixSocket, type Connector, type EventListener } from "./bridge.js";
 
 export const NO_BROWSER_MESSAGE =
   "No browser connected: open Chrome or Firefox with the Hermes extension enabled";
@@ -34,8 +34,8 @@ export class BrowserRouter {
 
   constructor(options: RouterOptions) {
     this.now = options.now ?? Date.now;
-    const connect = options.connect ?? ((path: string) => connectUnixSocket(path));
     for (const socket of options.sockets) {
+      const connect = options.connect ?? ((path: string) => connectUnixSocket(path, undefined, socket.browser));
       this.paths.set(socket.browser, socket.path);
       // The Chrome host before 0.2.0 listens only on the old path.
       const connector: Connector = socket.fallback
@@ -55,6 +55,7 @@ export class BrowserRouter {
         connect: connector,
         requestTimeoutMs: options.requestTimeoutMs,
         log: options.log,
+        browser: socket.browser,
       });
       bridge.onEvent((event) => {
         if (event === Events.UserActivity) this.lastActivity.set(socket.browser, this.now());
@@ -117,7 +118,7 @@ export class BrowserRouter {
     if (browsers.length === 1) return { browser: browsers[0]! };
     const up = await this.connected();
     if (up.length === 0) {
-      throw new BridgeError(ErrorCodes.ExtensionDisconnected, NOT_CONNECTED_MESSAGE);
+      throw new BridgeError(ErrorCodes.ExtensionDisconnected, NO_BROWSER_MESSAGE);
     }
     if (up.length === 1) return { browser: up[0]! };
     const ranked = [...up].sort((a, b) => (this.lastActivity.get(b) ?? 0) - (this.lastActivity.get(a) ?? 0));

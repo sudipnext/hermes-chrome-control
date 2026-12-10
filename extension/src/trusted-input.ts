@@ -30,6 +30,8 @@ export interface TrustedInputDeps {
 const PERFORM_TIMEOUT_MS = 25_000;
 const LOCATE_TIMEOUT_MS = 8_000;
 const CONNECT_TIMEOUT_MS = 10_000;
+/** What ping says while a check for trusted input is still running. */
+export const CHECKING_NOTE = "checking for trusted input";
 
 const codeOf = (err: unknown) => (err instanceof MethodError ? err.code : undefined);
 
@@ -37,6 +39,7 @@ export class TrustedInput {
   private readonly contexts = new Map<number, string>();
   private mode: InputMode = "synthetic";
   private note = "trusted input not checked yet";
+  private probing: Promise<{ inputMode: InputMode; inputNote: string }> | null = null;
 
   constructor(private readonly deps: TrustedInputDeps) {}
 
@@ -54,8 +57,26 @@ export class TrustedInput {
     this.note = note;
   }
 
-  /** Ask the host whether a BiDi session is available (status, popup). */
-  async probe(): Promise<{ inputMode: InputMode; inputNote: string }> {
+  /** Ask the host whether a BiDi session is available (status, popup). One check at a time. */
+  probe(): Promise<{ inputMode: InputMode; inputNote: string }> {
+    this.probing ??= this.check().finally(() => (this.probing = null));
+    return this.probing;
+  }
+
+  /**
+   * The input mode for ping and the popup, never waiting on BiDi for longer
+   * than `waitMs`: starts a check, and if that takes longer, answers with
+   * what's known now (the check carries on, later calls see its result).
+   */
+  async status(waitMs: number): Promise<{ inputMode: InputMode; inputNote: string }> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), waitMs)));
+    const done = await Promise.race([this.probe(), late]).finally(() => clearTimeout(timer));
+    if (done) return done;
+    return { inputMode: this.mode, inputNote: this.mode === "trusted" ? this.note : CHECKING_NOTE };
+  }
+
+  private async check(): Promise<{ inputMode: InputMode; inputNote: string }> {
     try {
       const r = (await this.deps.hostRequest(HostMethods.BidiConnect, {}, CONNECT_TIMEOUT_MS)) as BidiConnectResult;
       if (r?.available) this.set("trusted", `WebDriver BiDi at ${r.endpoint}${r.browserVersion ? ` (Firefox ${r.browserVersion})` : ""}`);

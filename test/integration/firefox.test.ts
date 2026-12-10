@@ -5,6 +5,8 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
+import { createHash } from "node:crypto";
+import { existsSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
@@ -187,6 +189,66 @@ describe.skipIf(!firefoxAvailable)("Firefox through the MCP server", () => {
     const deny = await poll(() => firefox.bidi!.barButton(pageUrl(), "deny"), (b) => b !== undefined, "a new approval prompt");
     await firefox.bidi!.click(pageUrl(), deny!);
     expect(textOf(await again)).toMatch(/\[site_denied\]/);
+  });
+});
+
+describe.skipIf(!firefoxAvailable)("Firefox: the first status doesn't wait on a slow WebDriver BiDi check", () => {
+  const firefox = new TestFirefox("slow-bidi");
+  // Accepts the WebSocket handshake and then never answers, so the native
+  // host's session.new waits out its full timeout.
+  const silent = createServer();
+  let client: Client;
+
+  beforeAll(async () => {
+    silent.on("upgrade", (req, socket) => {
+      const accept = createHash("sha1").update(`${req.headers["sec-websocket-key"]}258EAFA5-E914-47DA-95CA-C5AB0DC85B11`).digest("base64");
+      socket.write(`HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Accept: ${accept}\r\n\r\n`);
+    });
+    await new Promise<void>((r) => silent.listen(0, "127.0.0.1", r));
+    const port = (silent.address() as AddressInfo).port;
+    expect(firefox.install().status).toBe(0);
+    await firefox.launch({ env: { HERMES_CHROME_CONTROL_BIDI: `ws://127.0.0.1:${port}` } });
+    // Not waitForReady: its pings would start the check, and status must be the first ping.
+    const deadline = Date.now() + 30_000;
+    while (!existsSync(firefox.socketPath)) {
+      if (Date.now() > deadline) throw new Error(`no native host socket\n${firefox.output}`);
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const transport = new StdioClientTransport({
+      command: process.execPath,
+      args: [mcpServerEntry],
+      env: {
+        ...(process.env as Record<string, string>),
+        HERMES_CHROME_CONTROL_SOCKET_FIREFOX: firefox.socketPath,
+        HERMES_CHROME_CONTROL_SOCKET_CHROME: `${firefox.socketPath}.none`,
+      },
+    });
+    client = new Client({ name: "slow-bidi-test", version: "0" });
+    await client.connect(transport);
+  }, 90_000);
+
+  afterAll(async () => {
+    await client?.close();
+    await firefox.dispose();
+    silent.closeAllConnections();
+    silent.close();
+  });
+
+  const status = async () => JSON.parse(textOf((await client.callTool({ name: "status", arguments: {} })) as CallToolResult));
+
+  it("answers connected at once, then reports the check's result", async () => {
+    const started = Date.now();
+    const first = await status();
+    expect(Date.now() - started).toBeLessThan(2_000);
+    expect(first).toMatchObject({ connected: true, inputMode: "synthetic" });
+    expect(first.inputNote).toMatch(/checking for trusted input|no usable WebDriver BiDi endpoint/);
+    const deadline = Date.now() + 15_000;
+    for (;;) {
+      const s = await status();
+      if (/no usable WebDriver BiDi endpoint.*session\.new timed out/.test(s.inputNote ?? "")) break;
+      if (Date.now() > deadline) throw new Error(`the check never reported: ${JSON.stringify(s)}`);
+      await new Promise((r) => setTimeout(r, 300));
+    }
   });
 });
 
