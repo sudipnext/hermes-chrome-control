@@ -3,8 +3,17 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "MCP server exposing the browser tools to Hermes (placeholder; implemented in a later change)",
+  "description": "MCP server (stdio) exposing the browser tools to Hermes",
+  "bin": {
+    "hermes-chrome-mcp": "dist/main.js"
+  },
   "scripts": {
+    "build": "node build.mjs",
     "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@hermes-chrome-control/shared": "*",
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "zod": "^4.6.7"
   }
 }

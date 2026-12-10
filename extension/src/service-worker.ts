@@ -1,10 +1,14 @@
 import { NATIVE_HOST_NAME } from "@hermes-chrome-control/shared";
 import { createHandlers, dispatch } from "./handlers.js";
 import { NativeConnection } from "./native-connection.js";
+import { TabController } from "./tabs.js";
 
 const log = (...args: unknown[]) => console.log("[hermes]", ...args);
 
-const handlers = createHandlers({ version: chrome.runtime.getManifest().version });
+const handlers = createHandlers({
+  version: chrome.runtime.getManifest().version,
+  tabs: new TabController(chrome),
+});
 
 const connection = new NativeConnection({
   hostName: NATIVE_HOST_NAME,
