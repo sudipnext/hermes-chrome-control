@@ -7,6 +7,7 @@ import {
   ErrorCodes,
   MAX_READ_MAX_CHARS,
   MethodError,
+  OVERLAY_HOST_ATTRIBUTE,
   sensitiveFieldReason,
   type FindParams,
   type FindResult,
@@ -39,6 +40,22 @@ interface FrameTreeNode {
 
 interface BoxModel {
   model: { border: number[] };
+}
+
+/** The subset of CDP's DOM.Node used here. */
+interface DomNode {
+  backendNodeId: number;
+  nodeName: string;
+  /** Flat name/value list. */
+  attributes?: string[];
+  children?: DomNode[];
+  shadowRoots?: DomNode[];
+}
+
+function hasAttribute(node: DomNode, name: string): boolean {
+  const attrs = node.attributes ?? [];
+  for (let i = 0; i < attrs.length; i += 2) if (attrs[i] === name) return true;
+  return false;
 }
 
 interface TabSnapshot {
@@ -218,6 +235,37 @@ export class PageReader {
     return out;
   }
 
+  /**
+   * backendNodeIds of the Hermes overlay: its host (a child of <html>) and
+   * everything under it, closed shadow root included. aria-hidden on the host
+   * isn't enough: Chrome can expose the bar's buttons anyway (seen after the
+   * user used the bar). Empty when there is no overlay or the DOM can't be read.
+   */
+  private async overlayNodes(tabId: number): Promise<Set<number>> {
+    const ids = new Set<number>();
+    try {
+      const { root } = await this.sessions.send<{ root: DomNode }>(tabId, "DOM.getDocument", { depth: 2 });
+      const html = root.children?.find((c) => c.nodeName === "HTML");
+      const hosts = (html?.children ?? []).filter((c) => hasAttribute(c, OVERLAY_HOST_ATTRIBUTE));
+      for (const host of hosts) {
+        const { node } = await this.sessions.send<{ node: DomNode }>(tabId, "DOM.describeNode", {
+          backendNodeId: host.backendNodeId,
+          depth: -1,
+          pierce: true,
+        });
+        const visit = (n: DomNode) => {
+          ids.add(n.backendNodeId);
+          for (const c of n.children ?? []) visit(c);
+          for (const r of n.shadowRoots ?? []) visit(r);
+        };
+        visit(node);
+      }
+    } catch (err) {
+      if (err instanceof MethodError && err.code !== ErrorCodes.Internal) throw err;
+    }
+    return ids;
+  }
+
   private async viewport(tabId: number): Promise<{ width: number; height: number }> {
     const metrics = await this.sessions.send<{ cssLayoutViewport: { clientWidth: number; clientHeight: number } }>(
       tabId,
@@ -235,9 +283,10 @@ export class PageReader {
 
     const tree = await this.frameTree(tabId);
     const input = await this.frameInput(tabId, tree, { frames: MAX_FRAMES });
-    const boxes = await this.boxes(tabId, boxCandidates(input));
+    const exclude = await this.overlayNodes(tabId);
+    const boxes = await this.boxes(tabId, boxCandidates(input, exclude));
     const viewport = await this.viewport(tabId);
-    const snapshot = buildSnapshot(input, { boxes, viewport });
+    const snapshot = buildSnapshot(input, { boxes, viewport, exclude });
     this.snapshots.set(tabId, { snapshot, loaderId: tree.frame.loaderId, url: tree.frame.url });
 
     const rendered = renderSnapshot(snapshot, { filter, maxChars: limit });

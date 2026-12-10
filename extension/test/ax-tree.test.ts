@@ -198,6 +198,38 @@ describe("buildSnapshot + renderSnapshot", () => {
     expect(out).toContain('"o24", +5 more]');
     expect(snap.refs.size).toBe(2); // options inside a select get no refs
   });
+
+  it("leaves out excluded DOM nodes (the overlay) with their subtree, even when reparented or ignored", () => {
+    const overlayPage = () =>
+      flatten(
+        n(
+          "RootWebArea",
+          "p",
+          {},
+          n("button", "Page", { props: focusable }),
+          // The overlay host as Chrome exposes it once aria-hidden stops applying...
+          n(
+            "generic",
+            "",
+            { backend: 500 },
+            n("toolbar", "", { backend: 501 }, n("image", "", { backend: 502 }), text("Hermes is controlling this tab")),
+            n("button", "Pause", { props: focusable, backend: 503 }),
+          ),
+          // ...and a control of it that Chrome hung elsewhere in the tree.
+          n("none", undefined, { ignored: true, backend: 504 }, n("button", "Stop", { props: focusable, backend: 505 })),
+        ),
+      );
+    const all = buildSnapshot({ nodes: overlayPage() });
+    expect(renderSnapshot(all).text).toMatch(/Pause/);
+    const exclude = new Set([500, 501, 502, 503, 504, 505]);
+    const snap = buildSnapshot({ nodes: overlayPage() }, { exclude });
+    expect(renderSnapshot(snap).text).toBe('- RootWebArea "p"\n  - button "Page" [e1]');
+    expect([...snap.refs.values()].map((r) => r.name)).toEqual(["Page"]);
+    // The text under the toolbar isn't in the set: it goes with its parent.
+    expect(findNodes(snap, { query: "Hermes" }).total).toBe(0);
+    // Excluded controls aren't measured either.
+    expect(boxCandidates({ nodes: overlayPage() }, exclude)).toHaveLength(1);
+  });
 });
 
 describe("truncation", () => {

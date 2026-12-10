@@ -272,6 +272,64 @@ describe.skipIf(!chromeAvailable)("overlay, Pause and Stop against Chrome", () =
     expect(await cdp.evaluate(pageUrl, "window.clicks")).toBe(2);
   });
 
+  it("keeps the overlay out of read_page and find after the user clicked the control bar", async () => {
+    // Chrome drops aria-hidden on the host while a control inside has focus:
+    // a click on the bar (above) or the keyboard (here) can put it there.
+    const o = await overlay();
+    expect(o.bar).toBeDefined();
+    expect((await o.box(o.bar))!.width).toBeGreaterThan(0); // the bar is visible
+    const check = async () => {
+      const tree = textOf(await callRaw("read_page", { tabId }));
+      expect(tree).toMatch(/button "Press"/);
+      expect(tree).not.toMatch(/Hermes is controlling|"Stop"|"Pause"|"Resume"|toolbar|image|img/);
+      for (const query of ["Pause", "Stop", "Hermes"]) {
+        expect(await call("find", { tabId, query })).toMatchObject({ total: 0 });
+      }
+    };
+    await check();
+    await cdp.send("DOM.focus", { nodeId: o.pause!.nodeId }, o.session);
+    await check();
+    await cdp.evaluate(pageUrl, "document.activeElement.blur()");
+  });
+
+  it("lets agent clicks on the control bar through to the page underneath", async () => {
+    const o = await overlay();
+    const barBox = (await o.box(o.bar))!;
+    const x = barBox.x + barBox.width / 2;
+    const y = barBox.y + barBox.height / 2;
+    // A page button right under the bar.
+    await cdp.evaluate(
+      pageUrl,
+      `(() => {
+        const b = document.createElement("button");
+        b.id = "under";
+        b.textContent = "Under";
+        b.style.cssText = "position:fixed;left:${x - 60}px;top:${y - 20}px;width:120px;height:40px";
+        b.addEventListener("click", () => (window.underClicks = (window.underClicks ?? 0) + 1));
+        document.body.appendChild(b);
+      })()`,
+    );
+    await screenshotPng(); // fixes the screenshot frame (scale 1)
+    await call("click", { tabId, x, y });
+    expect(await cdp.evaluate(pageUrl, "window.underClicks")).toBe(1);
+    // The click went through: the bar didn't pause.
+    expect(await popup("document.getElementById('status')?.textContent")).toBe("Connected");
+    // By ref as well.
+    const tree = textOf(await callRaw("read_page", { tabId, filter: "interactive" }));
+    const ref = /button "Under" \[(e\d+)\]/.exec(tree)?.[1];
+    expect(ref, tree).toBeDefined();
+    await call("click", { tabId, ref });
+    expect(await cdp.evaluate(pageUrl, "window.underClicks")).toBe(2);
+    // The user can still use the bar afterwards.
+    const after = await overlay();
+    const pauseBox = (await after.box(after.pause))!;
+    await userClick(after.session, pauseBox.x + pauseBox.width / 2, pauseBox.y + pauseBox.height / 2);
+    await poll(() => popup("document.getElementById('status')?.textContent"), (t) => t === "Paused", "Paused");
+    await popup("document.getElementById('pause').click()");
+    await poll(() => popup("document.getElementById('status')?.textContent"), (t) => t === "Connected", "Connected");
+    await cdp.evaluate(pageUrl, `document.getElementById("under").remove()`);
+  });
+
   it("Stop from the popup fails in-flight and next calls with 'stopped by user' and detaches the debugger", async () => {
     await poll(() => popup("document.getElementById('status')?.textContent"), (t) => t === "Connected", "Connected");
     // The controlled tab is listed, with the debugger attached.

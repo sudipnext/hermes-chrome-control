@@ -53,6 +53,11 @@ export interface BuildOptions {
   boxes?: Map<number, Box | null>;
   /** Viewport size; nodes entirely outside it are marked offscreen. */
   viewport?: { width: number; height: number };
+  /**
+   * DOM nodes (backendNodeIds) left out with their subtree: the Hermes
+   * overlay, which must never show up or get a ref.
+   */
+  exclude?: ReadonlySet<number>;
 }
 
 export interface SnapNode {
@@ -190,10 +195,12 @@ function isInteractive(node: AXNode): boolean {
 }
 
 /** backendNodeIds of every interactive node in a frame and its child frames: the boxes to measure. */
-export function boxCandidates(input: FrameInput): number[] {
+export function boxCandidates(input: FrameInput, exclude?: ReadonlySet<number>): number[] {
   const ids: number[] = [];
   const visit = (frame: FrameInput) => {
-    for (const node of frame.nodes) if (isInteractive(node)) ids.push(node.backendDOMNodeId!);
+    for (const node of frame.nodes) {
+      if (isInteractive(node) && !exclude?.has(node.backendDOMNodeId!)) ids.push(node.backendDOMNodeId!);
+    }
     for (const child of frame.frames?.values() ?? []) if (typeof child !== "string") visit(child);
   };
   visit(input);
@@ -251,9 +258,10 @@ export function buildSnapshot(input: FrameInput, options: BuildOptions = {}): Sn
     const build = (node: AXNode): SnapNode[] => {
       const role = roleOf(node);
       if (DROPPED_ROLES.has(role)) return [];
+      const backendId = node.backendDOMNodeId;
+      if (backendId !== undefined && options.exclude?.has(backendId)) return [];
       if (node.ignored) return buildChildren(node);
 
-      const backendId = node.backendDOMNodeId;
       const props = nodeProps(node, role);
       if (backendId !== undefined && isInteractive(node) && options.boxes?.has(backendId)) {
         const box = options.boxes.get(backendId);

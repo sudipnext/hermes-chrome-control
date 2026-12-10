@@ -2,7 +2,10 @@
 // controls (top frame only). Everything renders inside a closed shadow root
 // on a fixed, full-viewport host with pointer-events: none, so page CSS can't
 // reach it and it doesn't intercept the page's input; only the control bar
-// takes clicks. The host is aria-hidden so it stays out of read_page.
+// takes clicks, and only the user's: the agent's own mouse events pass
+// through it (see OverlayManager.passthrough). The host is aria-hidden, and
+// read_page also drops its subtree (Chrome ignores aria-hidden while a
+// control inside has focus).
 //
 //   - agent pointer: animates to each pointer event (move, click ripple, drag trail)
 //   - control bar: "Hermes is controlling this tab" (and "· All sites
@@ -13,6 +16,8 @@
 import {
   APPROVAL_DECISION_MESSAGE_TYPE,
   CONTROL_MESSAGE_TYPE,
+  OVERLAY_HOST_ATTRIBUTE,
+  OVERLAY_PASSTHROUGH_MESSAGE_TYPE,
   OVERLAY_STATE_MESSAGE_TYPE,
   OVERLAY_VISIBILITY_MESSAGE_TYPE,
   POINTER_MESSAGE_TYPE,
@@ -21,6 +26,7 @@ import {
   type ApprovalRequest,
   type ControlAction,
   type ControlMessage,
+  type OverlayPassthroughMessage,
   type OverlayStateMessage,
   type OverlayVisibilityMessage,
   type PointerMessage,
@@ -28,7 +34,7 @@ import {
 // Inlined as markup by the build (see build.mjs).
 import ICON from "../icons/icon-16.svg";
 
-const HOST_ATTRIBUTE = "data-hermes-overlay";
+const HOST_ATTRIBUTE = OVERLAY_HOST_ATTRIBUTE;
 const ACCENT = "#f28b30";
 
 const STYLE = `
@@ -139,6 +145,12 @@ function mount(): void {
   let paused = false;
   let approval: ApprovalRequest | null = null;
   let last: { x: number; y: number } | null = null;
+  /** Agent mouse events under way: the bar lets them through to the page. */
+  let passthrough = 0;
+
+  // Clicking the bar leaves focus where it was (in the page), so the user's
+  // Pause doesn't blur the field the agent is typing into.
+  bar.addEventListener("mousedown", (event) => event.preventDefault());
 
   const control = (action: ControlAction) => {
     const message: ControlMessage = { type: CONTROL_MESSAGE_TYPE, action };
@@ -229,6 +241,10 @@ function mount(): void {
       const visible = (message as OverlayVisibilityMessage).visible;
       host.style.setProperty("display", visible ? "block" : "none", "important");
       sendResponse({ visible });
+    } else if (type === OVERLAY_PASSTHROUGH_MESSAGE_TYPE) {
+      passthrough = Math.max(0, passthrough + ((message as OverlayPassthroughMessage).passthrough ? 1 : -1));
+      bar.style.setProperty("pointer-events", passthrough > 0 ? "none" : "auto", "important");
+      sendResponse({ passthrough: passthrough > 0 });
     }
     return undefined;
   }
