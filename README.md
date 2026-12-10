@@ -1,3 +1,5 @@
+<img src="extension/icons/icon-128.png" width="96" height="96" alt="">
+
 # hermes-chrome-control
 
 Lets [Hermes](https://hermes-agent.nousresearch.com) drive your real Chrome: a
@@ -252,7 +254,14 @@ npm test            # build, unit tests, and the Chrome integration tests
 npm run test:unit   # unit tests only
 npm run e2e         # opt-in: the agent flow on https://presenton.ai (needs network)
 npm run release     # build, then package dist-release/ (tarball, extension zip, installers, SHA256SUMS)
+npm run icons       # re-render extension/icons/*.png from the SVGs (headless Chrome + ImageMagick 7)
 ```
+
+**Icons.** `extension/icons/icon.svg` (32 px and up) and `icon-16.svg` (a simplified
+16 px drawing) are the sources; the rendered PNGs are committed, so the build only copies
+them. Besides the manifest icons, `npm run icons` writes the toolbar's state variants:
+`off-*` (grey, disconnected) and `all-*` (green dot, *Allow all sites* on).
+`npm run icons -- --sheet` also writes a contact sheet to `e2e/artifacts/icons-sheet.png`.
 
 **Install from a checkout.** Either install your own release build the same way users
 do:
@@ -300,7 +309,7 @@ the built MCP server with an MCP client; `mcp-input.test.ts` takes screenshots, 
 types, scrolls and drags on a local page at devicePixelRatio 2; `mcp-page.test.ts` reads a
 form page with a hidden button and iframes, and clicks, types and fills it by ref;
 `mcp-overlay.test.ts` checks the agent pointer (inside the overlay's closed shadow root),
-that the agent's screenshots carry no overlay pixels, and Pause/Stop from the control bar
+that the agent's screenshots carry no overlay pixels, the control bar and manifest icons, and Pause/Stop from the control bar
 and the popup; `mcp-safety.test.ts` covers site approval (clicking Allow in the in-page
 prompt), the blocklist, the sensitive-field guard, dialogs and `js`;
 `mcp-pending-nav.test.ts` checks that `get_text`, `screenshot`, `click` and `read_page`

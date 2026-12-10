@@ -24,6 +24,8 @@ import {
   type OverlayVisibilityMessage,
   type PointerMessage,
 } from "@hermes-chrome-control/shared";
+// Inlined as markup by the build (see build.mjs).
+import ICON from "../icons/icon-16.svg";
 
 const HOST_ATTRIBUTE = "data-hermes-overlay";
 const ACCENT = "#f28b30";
@@ -67,6 +69,8 @@ const STYLE = `
   font: 500 13px/1.2 system-ui, -apple-system, "Segoe UI", sans-serif;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.3); pointer-events: auto; user-select: none; white-space: nowrap;
 }
+.logo { display: block; width: 16px; height: 16px; flex: none; margin-left: -4px; }
+.logo svg { display: block; width: 16px; height: 16px; }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: ${ACCENT}; }
 .bar.paused .dot { background: #fdd663; }
 button {
@@ -114,7 +118,7 @@ function mount(): void {
 <div class="glow"></div>
 <div class="pointer">${ARROW}</div>
 <div class="bar" role="toolbar">
-  <span class="dot"></span><span class="label">Hermes is controlling this tab</span>
+  <span class="logo">${ICON}</span><span class="dot"></span><span class="label">Hermes is controlling this tab</span>
   <span class="ask">
     <button class="allow-once allow" type="button">Allow once</button>
     <button class="allow-always" type="button">Always allow this site</button>

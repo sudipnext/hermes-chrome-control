@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="128" height="128" viewBox="0 0 128 128">
+  <!-- Hermes Chrome Control: a pointer arrow with a wing on its back edge, on an orange tile. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#FFB067"/>
+      <stop offset="1" stop-color="#F57C1F"/>
+    </linearGradient>
+  </defs>
+  <rect x="4" y="4" width="120" height="120" rx="28" fill="url(#tile)"/>
+  <!-- Wing: three swept feathers off the arrow's left edge. -->
+  <g fill="#fff">
+    <path d="M50 44 C40 36 26 30 12 31 C22 38 34 46 50 54 Z"/>
+    <path d="M50 58 C40 52 28 49 16 51 C25 57 36 63 50 68 Z"/>
+    <path d="M50 72 C42 68 33 67 23 69 C31 74 40 78 50 81 Z"/>
+  </g>
+  <!-- Pointer arrow, outlined in the tile colour so it stands apart from the wing. -->
+  <path d="M54 22 L54 94 L72 77 L84.5 104 L97 98.5 L84.5 72 L109 72 Z"
+        fill="#fff" stroke="#F8892C" stroke-width="5" stroke-linejoin="round"/>
+</svg>

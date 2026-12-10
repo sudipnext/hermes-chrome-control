@@ -7,6 +7,7 @@
   body { margin: 0; width: 320px; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #202124; }
   header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid #e8eaed; }
   h1 { flex: 1; margin: 0; font-size: 14px; }
+  .logo { display: block; width: 24px; height: 24px; }
   .status { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
   .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #9aa0a6; }
   .status[data-state="connected"]::before { background: #188038; }
@@ -44,6 +45,7 @@
 </head>
 <body>
 <header>
+  <img class="logo" src="icons/icon-32.png" srcset="icons/icon-48.png 2x" width="24" height="24" alt="">
   <h1>Hermes</h1>
   <span id="status" class="status" data-state="disconnected">Disconnected</span>
 </header>

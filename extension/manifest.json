@@ -7,8 +7,18 @@
   "key": "MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEA8StvlfDcoFHhQd2rJfQTxF+7dNcgV08v80P4UvYTZdLyRpYb2scPu1+uxTmc7iTeuBD76lT1KxR+Wj3m7g/dHRa8i3vnw7+CoRTB9Jkh/uGWE/5PU16e00ASBtOgC+vVwMV7BKbIO9O/rDiVeSEh21VuMAPFtrw5b+kQiiJTRBzFQIByYovZAgWIdckPvhCwhdmz0Jbz8M3h0j13qN+Cns36SKypXkwMplrLVCWt6er4JfPVwHFVm2GIxq3K6qVu69XfcQrkrjCEEUk3vBVf51kwZSYGV1v8lKsWMK5s8rW3Xt1li0ZOreSP/l9eOH7+/26RQ8LCgthBfLhNJ/dYqQIDAQAB",
   "permissions": ["nativeMessaging", "debugger", "tabs", "tabGroups", "scripting", "storage"],
   "host_permissions": ["<all_urls>"],
+  "icons": {
+    "16": "icons/icon-16.png",
+    "32": "icons/icon-32.png",
+    "48": "icons/icon-48.png",
+    "128": "icons/icon-128.png"
+  },
   "action": {
     "default_title": "Hermes Chrome Control",
+    "default_icon": {
+      "16": "icons/icon-16.png",
+      "32": "icons/icon-32.png"
+    },
     "default_popup": "popup.html"
   },
   "background": {

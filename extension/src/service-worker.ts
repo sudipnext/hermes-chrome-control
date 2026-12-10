@@ -189,6 +189,8 @@ function updateBadge(): void {
       : control.state.paused
       ? ["||", "#f9ab00", "Hermes: paused"]
       : ["on", "#188038", "Hermes: connected"];
+  const icon = connected ? "icon" : "off";
+  void chrome.action.setIcon({ path: { 16: `icons/${icon}-16.png`, 32: `icons/${icon}-32.png` } }).catch(() => {});
   void chrome.action.setBadgeText({ text }).catch(() => {});
   void chrome.action.setBadgeBackgroundColor({ color }).catch(() => {});
   void chrome.action.setTitle({ title }).catch(() => {});
