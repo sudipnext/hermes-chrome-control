@@ -359,7 +359,9 @@ main() {
     mkdir -p "$tmp/unpack"
     tar -xzf "$tarball" -C "$tmp/unpack"
     local top
-    top="$(find "$tmp/unpack" -mindepth 1 -maxdepth 1 -type d | head -n 1)"
+    # sed, not head: head exits after one line, and a writer still printing
+    # gets SIGPIPE, which pipefail + set -e turn into exit 141.
+    top="$(find "$tmp/unpack" -mindepth 1 -maxdepth 1 -type d | sed -n 1p)"
     [[ -n "$top" ]] || die "$tarball has no top-level directory"
     mv "$top" "$tmp/pkg"
   fi
@@ -418,7 +420,8 @@ EOF
   # 4. Native messaging host manifests.
   if [[ -z "$browsers" ]]; then
     warn "found no Chrome, Chromium, Brave or Edge; registering for Google Chrome anyway"
-    browsers="$(browser_list | head -n 1 | cut -f1,2)"
+    # sed, not head (see above): browser_list writes one line per write(2).
+    browsers="$(browser_list | sed -n 1p | cut -f1,2)"
   fi
   local name dir bin first_bin="" manifest
   : >"$root/manifests.txt"
