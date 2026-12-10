@@ -1,6 +1,6 @@
 {
   "name": "hermes-chrome-control",
-  "version": "0.1.1",
+  "version": "0.1.2",
   "license": "MIT",
   "private": true,
   "type": "module",
@@ -16,7 +16,8 @@
     "test": "npm run build && vitest run",
     "test:unit": "vitest run --project unit",
     "e2e": "npm run build && vitest run --config vitest.e2e.config.ts",
-    "release": "node scripts/release.mjs"
+    "release": "node scripts/release.mjs",
+    "icons": "node scripts/icons.mjs"
   },
   "engines": {
     "node": ">=20"

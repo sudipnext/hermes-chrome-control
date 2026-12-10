@@ -93,6 +93,7 @@ describe.skipIf(!chromeAvailable)("overlay, Pause and Stop against Chrome", () =
     let bar: DomNode | undefined;
     let pause: DomNode | undefined;
     let stop: DomNode | undefined;
+    let logo: DomNode | undefined;
     const texts: string[] = [];
     walk(root, (n, type) => {
       if (attr(n, "data-hermes-overlay") !== undefined) {
@@ -105,6 +106,7 @@ describe.skipIf(!chromeAvailable)("overlay, Pause and Stop against Chrome", () =
       if (/\bbar\b/.test(cls)) bar = n;
       if (/\bpause\b/.test(cls)) pause = n;
       if (/\bstop\b/.test(cls)) stop = n;
+      if (/\blogo\b/.test(cls)) logo = n;
       if (n.nodeName === "#text" && n.nodeValue?.trim()) texts.push(n.nodeValue.trim());
     });
     const box = async (n: DomNode | undefined) => {
@@ -113,7 +115,7 @@ describe.skipIf(!chromeAvailable)("overlay, Pause and Stop against Chrome", () =
       const [x1, y1, x2, , , y3] = model.border as [number, number, number, number, number, number];
       return { x: x1, y: y1, width: x2 - x1, height: y3 - y1 };
     };
-    return { session, host, shadowType, pointer, bar, texts, box, pause, stop };
+    return { session, host, shadowType, pointer, bar, texts, box, pause, stop, logo };
   }
 
   /** Real mouse click through the test's own DevTools session (as a user would). */
@@ -195,6 +197,37 @@ describe.skipIf(!chromeAvailable)("overlay, Pause and Stop against Chrome", () =
     const tree = textOf(await callRaw("read_page", { tabId }));
     expect(tree).toMatch(/button "Press"/);
     expect(tree).not.toMatch(/Hermes is controlling|"Stop"|"Pause"/);
+  });
+
+  it("shows the Hermes icon in the control bar, and the manifest icons load", async () => {
+    const o = await overlay();
+    expect(o.logo?.children?.map((c) => c.nodeName.toLowerCase())).toEqual(["svg"]);
+    expect(await o.box(o.logo)).toMatchObject({ width: 16, height: 16 });
+
+    // chrome://extensions isn't scriptable: check the files from an extension page.
+    const icons = await cdp.inExtension<Record<string, string>>(`(async () => {
+      const m = chrome.runtime.getManifest();
+      const paths = { ...m.icons, ...Object.fromEntries(Object.entries(m.action.default_icon).map(([k, v]) => ["action" + k, v])) };
+      for (const s of ["off-16", "off-32", "all-16", "all-32"]) paths[s] = "icons/" + s + ".png";
+      const sizes = {};
+      for (const [key, path] of Object.entries(paths)) {
+        const bitmap = await createImageBitmap(await (await fetch(chrome.runtime.getURL(path))).blob());
+        sizes[key] = path + " " + bitmap.width + "x" + bitmap.height;
+      }
+      return sizes;
+    })()`);
+    expect(icons).toEqual({
+      16: "icons/icon-16.png 16x16",
+      32: "icons/icon-32.png 32x32",
+      48: "icons/icon-48.png 48x48",
+      128: "icons/icon-128.png 128x128",
+      action16: "icons/icon-16.png 16x16",
+      action32: "icons/icon-32.png 32x32",
+      "off-16": "icons/off-16.png 16x16",
+      "off-32": "icons/off-32.png 32x32",
+      "all-16": "icons/all-16.png 16x16",
+      "all-32": "icons/all-32.png 32x32",
+    });
   });
 
   it("leaves the overlay out of the agent's screenshots", async () => {

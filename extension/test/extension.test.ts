@@ -5,11 +5,13 @@ import { NativeConnection, type PortLike } from "../src/native-connection.js";
 describe("dispatch", () => {
   const handlers = createHandlers({ version: "1.2.3" });
 
-  it("answers ping with pong and the version", async () => {
+  it("answers ping with pong, the version and the Allow all sites setting", async () => {
     expect(await dispatch(handlers, { id: 1, method: "ping" })).toEqual({
       id: 1,
-      result: { pong: true, version: "1.2.3" },
+      result: { pong: true, version: "1.2.3", allowAllSites: false },
     });
+    const on = createHandlers({ version: "1.2.3", allowAllSites: async () => true });
+    expect(await dispatch(on, { id: 2, method: "ping" })).toMatchObject({ result: { allowAllSites: true } });
   });
 
   it("returns method_not_found for unknown methods", async () => {

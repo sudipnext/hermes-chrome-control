@@ -1,6 +1,9 @@
-// Toolbar popup: connection status, the tabs Hermes controls, site approval
-// prompts, approved sites (revocable), the blocklist editor, Pause/Resume and
-// Stop all.
+// Toolbar popup: the "Allow all sites" switch, connection status, the tabs
+// Hermes controls, site approval prompts, approved sites (revocable), the
+// blocklist editor, Pause/Resume and Stop all.
+//
+// "Allow all sites" is written here and nowhere else: the agent has no
+// method that changes it. Turning it on takes a confirm step; off is immediate.
 import {
   APPROVAL_DECISION_MESSAGE_TYPE,
   CONTROL_MESSAGE_TYPE,
@@ -26,6 +29,9 @@ const sites = $<HTMLUListElement>("sites");
 const noSites = $<HTMLElement>("no-sites");
 const blocklist = $<HTMLTextAreaElement>("blocklist");
 const blocklistStatus = $<HTMLElement>("blocklist-status");
+const allowAll = $<HTMLInputElement>("allow-all");
+const allowAllConfirm = $<HTMLElement>("allow-all-confirm");
+const sitesOverride = $<HTMLElement>("sites-override");
 
 let paused = false;
 
@@ -157,7 +163,8 @@ async function renderSites(): Promise<void> {
       return li;
     }),
   );
-  noSites.hidden = entries.length > 0;
+  // While Allow all sites is on, its note replaces "No sites allowed yet".
+  noSites.hidden = entries.length > 0 || !sitesOverride.hidden;
 }
 
 async function loadBlocklist(): Promise<void> {
@@ -185,6 +192,40 @@ async function resetBlocklist(): Promise<void> {
   await loadBlocklist();
 }
 
+async function loadAllowAll(): Promise<void> {
+  const on = (await chrome.storage.local.get(StorageKeys.AllowAllSites))[StorageKeys.AllowAllSites] === true;
+  allowAll.checked = on;
+  allowAll.setAttribute("aria-checked", String(on));
+  sitesOverride.hidden = !on;
+  if (on) allowAllConfirm.hidden = true;
+  await renderSites();
+}
+
+async function setAllowAll(on: boolean): Promise<void> {
+  allowAllConfirm.hidden = true;
+  await chrome.storage.local.set({ [StorageKeys.AllowAllSites]: on });
+  await loadAllowAll();
+}
+
+allowAll.addEventListener("change", () => {
+  if (allowAll.checked) {
+    // Not on until the user confirms.
+    allowAll.checked = false;
+    allowAllConfirm.hidden = false;
+    $<HTMLButtonElement>("allow-all-ok").focus();
+  } else {
+    void setAllowAll(false);
+  }
+});
+$<HTMLButtonElement>("allow-all-ok").addEventListener("click", () => void setAllowAll(true));
+$<HTMLButtonElement>("allow-all-cancel").addEventListener("click", () => {
+  allowAllConfirm.hidden = true;
+  allowAll.focus();
+});
+chrome.storage.onChanged.addListener((changes, area) => {
+  if (area === "local" && StorageKeys.AllowAllSites in changes) void loadAllowAll();
+});
+
 pause.addEventListener("click", () => void control(paused ? "resume" : "pause"));
 stop.addEventListener("click", () => void control("stop").then(renderSites));
 $<HTMLButtonElement>("blocklist-save").addEventListener("click", () => void saveBlocklist());
@@ -193,4 +234,5 @@ $<HTMLButtonElement>("blocklist-reset").addEventListener("click", () => void res
 void control("status");
 void renderSites();
 void loadBlocklist();
+void loadAllowAll();
 setInterval(() => void control("status"), 1000);

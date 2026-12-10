@@ -17,6 +17,8 @@ export type Handler = (params: unknown) => unknown | Promise<unknown>;
 
 export interface HandlerContext {
   version: string;
+  /** Read-only view of the user's "Allow all sites" setting, for ping (and so the status tool). */
+  allowAllSites?: () => Promise<boolean>;
   /** Omitted in tests that only exercise ping and dispatch. */
   tabs?: TabController;
   input?: InputController;
@@ -26,7 +28,14 @@ export interface HandlerContext {
 
 export function createHandlers(context: HandlerContext): Map<string, Handler> {
   const handlers = new Map<string, Handler>([
-    [Methods.Ping, (): PingResult => ({ pong: true, version: context.version })],
+    [
+      Methods.Ping,
+      async (): Promise<PingResult> => ({
+        pong: true,
+        version: context.version,
+        allowAllSites: (await context.allowAllSites?.()) ?? false,
+      }),
+    ],
   ]);
   const tabs = context.tabs;
   if (tabs) {

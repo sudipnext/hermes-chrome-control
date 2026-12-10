@@ -10,8 +10,12 @@
 //     allow" is stored in chrome.storage.local, "Deny" refuses this origin
 //     until Stop or the browser closes. Reading (screenshot, read_page, find,
 //     get_text) needs no approval.
+//   - "Allow all sites" (chrome.storage.local, switched only in the popup)
+//     skips the approval step for every origin: no prompt, no wait, and a
+//     session "Deny" doesn't apply while it is on. The blocklist still does,
+//     and so does the sensitive-field guard (in the input and form handlers).
 //
-// The agent has no method that writes either store.
+// The agent has no method that writes any of these stores.
 import {
   APPROVAL_TIMEOUT_MS,
   DEFAULT_BLOCKLIST,
@@ -116,9 +120,15 @@ export class SiteGuard {
     return d === "once" || d === "deny" ? d : undefined;
   }
 
+  /** The user's "Allow all sites" setting. */
+  async allowAllSites(): Promise<boolean> {
+    return (await this.options.local.get(StorageKeys.AllowAllSites))[StorageKeys.AllowAllSites] === true;
+  }
+
   async isApproved(url: string): Promise<boolean> {
     const origin = originKey(url);
     if (origin === null) return true;
+    if (await this.allowAllSites()) return true;
     const d = await this.decision(origin);
     return d === "always" || d === "once";
   }
@@ -130,6 +140,7 @@ export class SiteGuard {
   async requireApproval(tabId: number, url: string, action: string): Promise<void> {
     const origin = originKey(url);
     if (origin === null) return;
+    if (await this.allowAllSites()) return;
     const d = await this.decision(origin);
     if (d === "always" || d === "once") return;
     if (d === "deny") throw siteDenied(origin);
@@ -209,6 +220,14 @@ export class SiteGuard {
       this.options.onSettled?.(p.request.tabId, error === null);
     }
     if (any) this.changed();
+  }
+
+  /**
+   * The user turned "Allow all sites" on: the waiting actions go ahead.
+   * Nothing is recorded per origin, so turning it off asks again.
+   */
+  approvePending(): void {
+    this.settle(() => true, null);
   }
 
   /** Stop: fail every prompt and forget the session's "once" and "deny" answers. */

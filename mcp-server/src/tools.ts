@@ -130,13 +130,21 @@ export function registerTools(mcpServer: McpServer, { bridge, serverVersion }: T
     "status",
     {
       description:
-        "Check whether the Chrome extension is connected. Returns connected, the extension version and the socket path.",
+        "Check whether the Chrome extension is connected. Returns connected, the extension version, the socket path " +
+        "and allowAllSites: true when the user turned on \"Allow all sites\", so actions never wait on a site " +
+        "approval prompt (blocked sites and password/card fields are still refused). Only the user can change it.",
       inputSchema: {},
     },
     async () => {
       try {
         const pong = await bridge.request<PingResult>(Methods.Ping, undefined, { timeoutMs: STATUS_TIMEOUT_MS });
-        return ok({ connected: true, extensionVersion: pong.version, serverVersion, socketPath: bridge.socketPath });
+        return ok({
+          connected: true,
+          extensionVersion: pong.version,
+          allowAllSites: pong.allowAllSites === true,
+          serverVersion,
+          socketPath: bridge.socketPath,
+        });
       } catch (err) {
         return ok({
           connected: false,

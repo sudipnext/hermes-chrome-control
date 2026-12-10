@@ -187,8 +187,12 @@ describe("MCP tools", () => {
       connected: true,
       extensionVersion: "9.9.9",
       serverVersion: SERVER_VERSION,
+      // An extension that predates the setting has it off.
+      allowAllSites: false,
     });
-    expect(host.received.map((r) => r.method)).toEqual(["ping"]);
+    host.reply = () => ({ result: { pong: true, version: "9.9.9", allowAllSites: true } });
+    expect(json(await callTool("status"))).toMatchObject({ connected: true, allowAllSites: true });
+    expect(host.received.map((r) => r.method)).toEqual(["ping", "ping"]);
   });
 
   it("times out requests the extension never answers", async () => {

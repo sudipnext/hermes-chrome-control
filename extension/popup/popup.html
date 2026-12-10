@@ -7,6 +7,7 @@
   body { margin: 0; width: 320px; font: 13px/1.4 system-ui, -apple-system, "Segoe UI", sans-serif; color: #202124; }
   header { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border-bottom: 1px solid #e8eaed; }
   h1 { flex: 1; margin: 0; font-size: 14px; }
+  .logo { display: block; width: 24px; height: 24px; }
   .status { display: inline-flex; align-items: center; gap: 6px; font-weight: 500; }
   .status::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #9aa0a6; }
   .status[data-state="connected"]::before { background: #188038; }
@@ -40,13 +41,48 @@
   .row { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
   #blocklist-status { flex: 1; color: #5f6368; font-size: 12px; }
   #blocklist-status[data-error] { color: #d93025; }
+  .setting { border-bottom: 1px solid #e8eaed; }
+  .switch-row { display: flex; align-items: center; gap: 10px; cursor: pointer; }
+  .switch-row .text { flex: 1; }
+  .switch-row .text strong { font-weight: 600; }
+  .switch-row .text span { color: #5f6368; }
+  input[role="switch"] {
+    appearance: none; flex: none; position: relative; width: 32px; height: 18px; margin: 0;
+    border-radius: 9px; background: #bdc1c6; cursor: pointer; transition: background 150ms ease;
+  }
+  input[role="switch"]::after {
+    content: ""; position: absolute; left: 2px; top: 2px; width: 14px; height: 14px;
+    border-radius: 50%; background: #fff; transition: transform 150ms ease;
+  }
+  input[role="switch"]:checked { background: #c5221f; }
+  input[role="switch"]:checked::after { transform: translateX(14px); }
+  input[role="switch"]:focus-visible { outline: 2px solid #1a73e8; outline-offset: 2px; }
+  .confirm { margin-top: 8px; padding: 8px; border-radius: 8px; background: #fce8e6; }
+  .confirm p { margin: 0; }
+  button.danger { background: #c5221f; color: #fff; }
+  button.danger:hover { background: #d93025; }
+  .note { margin: 0 0 6px; padding: 6px 8px; border-radius: 6px; background: #fce8e6; color: #a50e0e; font-size: 12px; }
 </style>
 </head>
 <body>
 <header>
+  <img class="logo" src="icons/icon-32.png" srcset="icons/icon-48.png 2x" width="24" height="24" alt="">
   <h1>Hermes</h1>
   <span id="status" class="status" data-state="disconnected">Disconnected</span>
 </header>
+<section class="setting">
+  <label class="switch-row" for="allow-all">
+    <span class="text"><strong>Allow all sites</strong> <span>— Hermes acts without asking</span></span>
+    <input id="allow-all" type="checkbox" role="switch">
+  </label>
+  <div id="allow-all-confirm" class="confirm" hidden>
+    <p>Hermes will click, type and run scripts on every site without asking you first; blocked sites and password or card fields stay off limits.</p>
+    <div class="actions">
+      <button id="allow-all-cancel" type="button">Cancel</button>
+      <button id="allow-all-ok" class="danger" type="button">Confirm</button>
+    </div>
+  </div>
+</section>
 <section id="approvals-section" hidden>
   <h2>Waiting for you</h2>
   <ul id="approvals"></ul>
@@ -58,6 +94,7 @@
 </section>
 <section>
   <h2>Sites</h2>
+  <p id="sites-override" class="note" hidden>Allow all sites is on, so Hermes doesn't ask and this list isn't used. It applies again when you turn the setting off.</p>
   <ul id="sites"></ul>
   <p id="no-sites" class="empty" hidden>No sites allowed yet. Hermes asks before acting on a new site.</p>
 </section>

@@ -107,6 +107,8 @@ export class MethodError extends Error {
 export interface PingResult {
   pong: true;
   version: string;
+  /** The user turned on "Allow all sites" (no approval prompts). Absent from 0.1.1 and older. */
+  allowAllSites?: boolean;
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
