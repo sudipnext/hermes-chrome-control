@@ -44,6 +44,11 @@ export interface SiteGuardOptions {
   onChange?: () => void;
   /** Make sure the tab can show the prompt (injects the overlay). */
   showPrompt?: (tabId: number) => void;
+  /**
+   * A prompt in this tab went away: approved, or refused (Deny, timeout,
+   * Stop, the tab closed). Called after it left pending(), before onChange.
+   */
+  onSettled?: (tabId: number, approved: boolean) => void;
   timeoutMs?: number;
 }
 
@@ -201,6 +206,7 @@ export class SiteGuard {
       clearTimeout(p.timer);
       this.pendingByKey.delete(key);
       for (const w of p.waiters) (error ? w.reject(error) : w.resolve());
+      this.options.onSettled?.(p.request.tabId, error === null);
     }
     if (any) this.changed();
   }

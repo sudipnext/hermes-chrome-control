@@ -5,7 +5,7 @@
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
-import { createServer, type Server } from "node:http";
+import { createServer, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CdpClient } from "./cdp.js";
@@ -60,7 +60,9 @@ describe.skipIf(!chromeAvailable)("site approval, blocklist, sensitive fields, d
   let client: Client;
   let cdp: CdpClient;
   let http: Server;
+  let otherHttp: Server;
   let origin: string;
+  let otherOrigin: string;
   let pageUrl: string;
   let serverStderr = "";
   let tabId: number;
@@ -93,8 +95,8 @@ describe.skipIf(!chromeAvailable)("site approval, blocklist, sensitive fields, d
   }
 
   /** The approval button in the overlay's closed shadow root, if the prompt is showing. */
-  async function promptButton(cls: string): Promise<{ x: number; y: number } | undefined> {
-    const session = await cdp.sessionFor(pageUrl);
+  async function promptButton(cls: string, url = pageUrl): Promise<{ x: number; y: number } | undefined> {
+    const session = await cdp.sessionFor(url);
     const { root } = await cdp.send<{ root: DomNode }>("DOM.getDocument", { depth: -1, pierce: true }, session);
     const bar = find(root, (n) => hasClass(n, "bar") && hasClass(n, "asking"));
     if (!bar) return undefined;
@@ -109,22 +111,34 @@ describe.skipIf(!chromeAvailable)("site approval, blocklist, sensitive fields, d
     }
   }
 
+  /** Whether the page carries the Hermes control bar (in or out of a prompt). */
+  async function hasControlBar(url: string): Promise<boolean> {
+    const session = await cdp.sessionFor(url);
+    const { root } = await cdp.send<{ root: DomNode }>("DOM.getDocument", { depth: -1, pierce: true }, session);
+    return find(root, (n) => hasClass(n, "bar")) !== undefined;
+  }
+
   /** A real mouse click from the test's own DevTools session, as the user would make. */
-  async function userClick(at: { x: number; y: number }) {
-    const session = await cdp.sessionFor(pageUrl);
+  async function userClick(at: { x: number; y: number }, url = pageUrl) {
+    const session = await cdp.sessionFor(url);
     for (const type of ["mousePressed", "mouseReleased"]) {
       await cdp.send("Input.dispatchMouseEvent", { type, x: at.x, y: at.y, button: "left", buttons: 1, clickCount: 1 }, session);
     }
   }
 
   beforeAll(async () => {
-    http = createServer((_req, res) => {
+    const serve = (_req: unknown, res: ServerResponse) => {
       res.writeHead(200, { "content-type": "text/html" });
       res.end(PAGE);
-    });
+    };
+    http = createServer(serve);
     await new Promise<void>((r) => http.listen(0, "127.0.0.1", r));
     origin = `http://127.0.0.1:${(http.address() as AddressInfo).port}`;
     pageUrl = `${origin}/safety`;
+    // A second origin, for a tab the agent never gets to act on.
+    otherHttp = createServer(serve);
+    await new Promise<void>((r) => otherHttp.listen(0, "127.0.0.1", r));
+    otherOrigin = `http://127.0.0.1:${(otherHttp.address() as AddressInfo).port}`;
 
     const install = browser.install();
     expect(install.status, install.stderr).toBe(0);
@@ -151,6 +165,8 @@ describe.skipIf(!chromeAvailable)("site approval, blocklist, sensitive fields, d
     await browser.dispose();
     http?.closeAllConnections();
     await new Promise((r) => http?.close(r));
+    otherHttp?.closeAllConnections();
+    await new Promise((r) => otherHttp?.close(r));
   });
 
   it("reads without approval, then holds an action until the user clicks Allow in the page", async () => {
@@ -182,6 +198,24 @@ describe.skipIf(!chromeAvailable)("site approval, blocklist, sensitive fields, d
     expect(await cdp.evaluate(pageUrl, "window.clicks")).toBe(2);
     const sites = await cdp.inExtension(`chrome.storage.session.get("sessionSiteDecisions")`);
     expect(sites).toEqual({ sessionSiteDecisions: { [origin]: "once" } });
+  });
+
+  it("takes the control bar down after Deny on a tab Hermes never attached to", async () => {
+    const url = `${otherOrigin}/deny`;
+    const other = (await call("tab_create", { url })).tab.id;
+    const clicking = callRaw("click", { tabId: other, x: 100, y: 120 });
+    const deny = await poll(() => promptButton("deny", url), (b) => b !== undefined, "the approval prompt");
+    await userClick(deny!, url);
+    const result = await clicking;
+    expect(result.isError).toBe(true);
+    expect(textOf(result)).toMatch(/denied Hermes access to http:\/\/127\.0\.0\.1:\d+.*\[site_denied\]/s);
+    // No debugger session on this tab, so nothing is controlling it: the bar goes.
+    await poll(() => hasControlBar(url), (shown) => !shown, "the control bar to go away");
+    expect(await cdp.evaluate(url, "window.clicks")).toBe(0);
+    // Still denied, without a new prompt or bar.
+    expect(await callExpectingError("click", { tabId: other, x: 100, y: 120 })).toMatch(/\[site_denied\]/);
+    expect(await hasControlBar(url)).toBe(false);
+    await call("tab_close", { tabId: other });
   });
 
   it("refuses blocked sites, including rules the user adds in the popup", async () => {

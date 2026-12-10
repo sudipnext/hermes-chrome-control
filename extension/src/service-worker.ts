@@ -51,6 +51,12 @@ const guard = new SiteGuard({
   session: chrome.storage.session,
   // The prompt lives in the control bar, so the tab needs the overlay.
   showPrompt: (tabId) => overlay.add(tabId),
+  // A refused prompt on a tab Hermes never attached to (Deny, timeout, Stop)
+  // leaves nothing for the control bar to show: take it down rather than
+  // claim Hermes is controlling the tab.
+  onSettled: (tabId, approved) => {
+    if (!approved && !sessions.isAttached(tabId) && !guard.pendingFor(tabId)) overlay.remove(tabId);
+  },
   onChange: () => {
     overlay.broadcast();
     updateBadge();
