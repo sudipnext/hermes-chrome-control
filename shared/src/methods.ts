@@ -18,6 +18,10 @@ export const Methods = {
   Scroll: "input.scroll",
   Type: "input.type",
   Key: "input.key",
+  ReadPage: "page.read",
+  Find: "page.find",
+  GetText: "page.getText",
+  FormInput: "page.formInput",
 } as const;
 
 export interface TabInfo {
@@ -113,10 +117,15 @@ export interface ScreenshotResult {
 
 export type MouseButton = "left" | "right" | "middle";
 
+/**
+ * A point is either x/y in screenshot pixels or `ref`, an element ref from the
+ * tab's latest read_page (scrolled into view, then its centre is used).
+ */
 export interface PointParams {
   tabId?: number;
-  x: number;
-  y: number;
+  x?: number;
+  y?: number;
+  ref?: string;
 }
 
 export interface ClickParams extends PointParams {
@@ -129,10 +138,14 @@ export interface ClickParams extends PointParams {
 
 export interface DragParams {
   tabId?: number;
-  fromX: number;
-  fromY: number;
-  toX: number;
-  toY: number;
+  fromX?: number;
+  fromY?: number;
+  /** Start at this element instead of fromX/fromY. */
+  fromRef?: string;
+  toX?: number;
+  toY?: number;
+  /** End at this element instead of toX/toY. */
+  toRef?: string;
   /** Intermediate mouse moves (default 10). */
   steps?: number;
 }
@@ -145,6 +158,8 @@ export interface ScrollParams extends PointParams {
 export interface TypeParams {
   tabId?: number;
   text: string;
+  /** Click this element first to focus it. */
+  ref?: string;
 }
 
 export interface KeyParams {
@@ -158,10 +173,100 @@ export interface PointerResult {
   tabId: number;
   x: number;
   y: number;
+  /** The element ref acted on, when the call used one. */
+  ref?: string;
 }
 
 export interface InputResult {
   tabId: number;
+}
+
+// --- Page reading (accessibility tree) ----------------------------------------
+
+export type ReadPageFilter = "interactive" | "all";
+
+export const DEFAULT_READ_MAX_CHARS = 20_000;
+export const MAX_READ_MAX_CHARS = 200_000;
+
+export interface ReadPageParams {
+  tabId?: number;
+  /** "all" (default): the whole tree, compacted. "interactive": controls, landmarks and headings only. */
+  filter?: ReadPageFilter;
+  /** Truncate the rendered tree at this many characters (default 20000). */
+  maxChars?: number;
+}
+
+export interface ReadPageResult {
+  tabId: number;
+  url: string;
+  title: string;
+  /** The compact tree, one node per line; interactive and landmark nodes carry a ref like [e12]. */
+  tree: string;
+  /** Number of refs in this snapshot (all of them, even past a truncation). */
+  refCount: number;
+  truncated: boolean;
+  /** Frames whose content isn't in the tree (e.g. cross-origin iframes). */
+  framesNotExpanded: number;
+}
+
+export interface FindParams {
+  tabId?: number;
+  /** Case-insensitive text matched against names and values. */
+  query?: string;
+  /** Exact accessibility role, e.g. "button", "link", "textbox". */
+  role?: string;
+  /** Default 20. */
+  limit?: number;
+}
+
+export interface FindMatch {
+  /** Ref of the matching node, or of its nearest ancestor with one (see `within`). */
+  ref?: string;
+  /** Set when the matching node has no ref itself (e.g. text): the nearest ancestor's ref. */
+  within?: string;
+  /** The node as it appears in read_page output. */
+  line: string;
+}
+
+export interface FindResult {
+  tabId: number;
+  matches: FindMatch[];
+  /** Total matches before the limit. */
+  total: number;
+}
+
+export interface GetTextParams {
+  tabId?: number;
+  /** Default 20000. */
+  maxChars?: number;
+}
+
+export interface GetTextResult {
+  tabId: number;
+  url: string;
+  title: string;
+  /** "main" when a main/article region was used, else "body". */
+  source: string;
+  text: string;
+  truncated: boolean;
+}
+
+export interface FormInputParams {
+  tabId?: number;
+  ref: string;
+  /**
+   * select: option value or label (array for multi-select); checkbox/radio:
+   * true/false; text inputs and textareas: the new value.
+   */
+  value: string | number | boolean | string[];
+}
+
+export interface FormInputResult {
+  tabId: number;
+  ref: string;
+  /** The element's state afterwards: value, checked, or selected options. */
+  value?: string | string[];
+  checked?: boolean;
 }
 
 export const MAX_WAIT_MS = 10_000;

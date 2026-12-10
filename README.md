@@ -88,8 +88,12 @@ connected: open Chrome with the Hermes extension enabled".
 | `tab_close`, `tab_select` | Close or activate a Hermes tab |
 | `navigate` | Load a URL, or `back` / `forward` / `reload`, and wait for the load (with a timeout) |
 | `screenshot` | JPEG/PNG of the viewport, long side <= 1568 px, as image content plus width, height, scale, CSS viewport and devicePixelRatio; `region` returns a zoomed crop |
-| `click`, `mouse_move`, `drag`, `scroll` | Mouse input at screenshot coordinates (button, double/triple click, modifiers; wheel deltas) |
-| `type`, `key` | Insert text; press combos like `Enter`, `ctrl+a`, `shift+Tab` |
+| `click`, `mouse_move`, `drag`, `scroll` | Mouse input at screenshot coordinates or at an element `ref` (button, double/triple click, modifiers; wheel deltas) |
+| `type`, `key` | Insert text (optionally clicking a `ref` first); press combos like `Enter`, `ctrl+a`, `shift+Tab` |
+| `read_page` | Accessibility tree as compact text: role, name, value, state per line; controls and landmarks carry refs like `[e12]`. `filter` `all` / `interactive`, `max_chars` (default 20 000) |
+| `find` | Text and/or role search over the latest `read_page` snapshot; returns refs |
+| `get_text` | Readable text of the page (main/article region when present), truncated |
+| `form_input` | Set a select, checkbox, radio, input or textarea by `ref` |
 | `wait` | Sleep up to 10 s |
 
 Tab tools refuse tabs outside the "Hermes" group (`tab_not_allowed`), and URLs other
@@ -101,6 +105,15 @@ first use and detached when it leaves the group. Coordinates are pixels of the t
 latest full screenshot; the extension maps them to CSS pixels (devicePixelRatio and
 downscale). If the user clicks Cancel on Chrome's debugging banner, the next call
 fails with `debugger_canceled` rather than silently reattaching.
+
+`read_page` builds its tree from `Accessibility.getFullAXTree` for the main frame and
+every same-process iframe (cross-origin iframes are marked "not expanded"), measures
+interactive nodes with `DOM.getBoxModel` to drop hidden and zero-size ones, and
+stores a per-tab ref table. Acting on a ref scrolls the element into view
+(`DOM.scrollIntoViewIfNeeded`) and sends the same mouse events as coordinates, at
+the centre of its box. Refs belong to the document they were read from: after a
+navigation, or once the element is removed, they fail with `stale_ref` until the
+next `read_page`.
 
 ## Development
 
@@ -116,7 +129,8 @@ The integration tests (`test/integration/`) launch Chrome for Testing headless w
 and install the host manifest into that profile. `ping.test.ts` talks to the socket
 directly; `mcp-tabs.test.ts` drives `tab_create` → `navigate` → `tabs_list` through
 the built MCP server with an MCP client; `mcp-input.test.ts` takes screenshots, clicks,
-types, scrolls and drags on a local page at devicePixelRatio 2 and checks the page
+types, scrolls and drags on a local page at devicePixelRatio 2; `mcp-page.test.ts` reads a
+form page with a hidden button and iframes, and clicks, types and fills it by ref. Both check the page
 over a `--remote-debugging-port` DevTools connection. They use `CHROME_PATH` (default: the
 Hermes-managed Chrome for Testing) and are skipped if that binary is missing.
 Branded Google Chrome ignores `--load-extension`, so use Chrome for Testing. The tests

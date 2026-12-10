@@ -3,6 +3,7 @@ import { DebuggerSessions, type DebuggerApi } from "./debugger.js";
 import { createHandlers, dispatch } from "./handlers.js";
 import { InputController } from "./input.js";
 import { NativeConnection } from "./native-connection.js";
+import { PageReader } from "./page-reader.js";
 import { TabController } from "./tabs.js";
 
 const log = (...args: unknown[]) => console.log("[hermes]", ...args);
@@ -12,11 +13,13 @@ const tabs = new TabController(chrome);
 const sessions = new DebuggerSessions(chrome.debugger as unknown as DebuggerApi, {
   log,
   onDetached: (tabId, reason) => {
-    input.forget(tabId);
+    forgetTab(tabId);
     if (reason === "canceled_by_user") log(`debugging of tab ${tabId} canceled by the user`);
   },
 });
+const reader = new PageReader(tabs, sessions);
 const input = new InputController(tabs, sessions, {
+  refs: reader,
   // The overlay content script (if present) draws the pointer; without one
   // there is no receiver and the message is dropped.
   notifyPointer: (tabId, message) => {
@@ -24,19 +27,24 @@ const input = new InputController(tabs, sessions, {
   },
 });
 
+function forgetTab(tabId: number): void {
+  input.forget(tabId);
+  reader.forget(tabId);
+}
+
 // Detach when a tab leaves the Hermes group; forget closed tabs (Chrome
 // detaches those itself).
 chrome.tabs.onUpdated.addListener((tabId, change) => {
   if (change.groupId === undefined || !sessions.isAttached(tabId)) return;
   void tabs.isHermesGroup(change.groupId).then((inGroup) => {
     if (inGroup) return;
-    input.forget(tabId);
+    forgetTab(tabId);
     return sessions.detach(tabId);
   });
 });
 chrome.tabs.onRemoved.addListener((tabId) => {
   sessions.forget(tabId);
-  input.forget(tabId);
+  forgetTab(tabId);
 });
 // Renaming or removing the group itself also takes its tabs out of Hermes control.
 chrome.tabGroups.onUpdated.addListener((group) => {
@@ -44,7 +52,7 @@ chrome.tabGroups.onUpdated.addListener((group) => {
     if (await tabs.isHermesGroup(group.id)) return;
     for (const tab of await chrome.tabs.query({ groupId: group.id })) {
       if (tab.id !== undefined && sessions.isAttached(tab.id)) {
-        input.forget(tab.id);
+        forgetTab(tab.id);
         await sessions.detach(tab.id);
       }
     }
@@ -55,6 +63,7 @@ const handlers = createHandlers({
   version: chrome.runtime.getManifest().version,
   tabs,
   input,
+  reader,
 });
 
 const connection = new NativeConnection({
