@@ -63,6 +63,8 @@ export const ErrorCodes = {
   StaleRef: "stale_ref",
   /** The user pressed Stop (control bar or toolbar popup). */
   StoppedByUser: "stopped_by_user",
+  /** The user paused Hermes and didn't resume before the request gave up waiting. */
+  PausedByUser: "paused_by_user",
   /** The page's site is on the user's blocklist. */
   SiteBlocked: "site_blocked",
   /** The user pressed Deny on the site approval prompt. */

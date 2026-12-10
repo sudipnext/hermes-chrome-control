@@ -1,7 +1,8 @@
 // Stop and Pause. Every request from the agent goes through AgentControl.run:
 //
 // - Pause holds new requests (they wait, queued) until Resume; requests
-//   already running finish.
+//   already running finish. A request held longer than MAX_PAUSE_WAIT_MS
+//   fails with paused_by_user.
 // - Stop answers every running and queued request with stopped_by_user,
 //   clears a pause, and runs the onStop hook (the service worker detaches the
 //   debugger from all tabs there). The next request after a Stop also fails
@@ -22,6 +23,17 @@ export const STOPPED_MESSAGE =
   "stopped by user: the user pressed Stop in Chrome, ending Hermes's control of the browser. " +
   "Don't retry on your own; ask the user how to continue.";
 
+export const PAUSED_MESSAGE =
+  "paused by user: the user paused Hermes in Chrome, so this call did not run. " +
+  "Wait for them to press Resume (ask them if you need to), then try again.";
+
+/**
+ * How long a request waits on a pause before it fails with paused_by_user:
+ * under the MCP server's shortest request timeout (30 s), so the agent gets
+ * that answer instead of a generic timeout.
+ */
+export const MAX_PAUSE_WAIT_MS = 25_000;
+
 export interface AgentControlState {
   paused: boolean;
   /** Requests running or waiting on a pause. */
@@ -35,6 +47,8 @@ export interface AgentControlOptions {
   onStopReported?: () => void;
   /** Pause, resume, or the pending count changed. */
   onChange?: (state: AgentControlState) => void;
+  /** Default MAX_PAUSE_WAIT_MS. */
+  maxPauseWaitMs?: number;
 }
 
 interface Pending {
@@ -48,8 +62,11 @@ export class AgentControl {
   private stopUnreported = false;
   private readonly pending = new Set<Pending>();
   private readonly waiting: Array<() => void> = [];
+  private readonly maxPauseWaitMs: number;
 
-  constructor(private readonly options: AgentControlOptions = {}) {}
+  constructor(private readonly options: AgentControlOptions = {}) {
+    this.maxPauseWaitMs = options.maxPauseWaitMs ?? MAX_PAUSE_WAIT_MS;
+  }
 
   get state(): AgentControlState {
     return { paused: this.paused, pending: this.pending.size };
@@ -80,9 +97,21 @@ export class AgentControl {
     this.changed();
     try {
       if (this.paused) {
-        await new Promise<void>((release) => this.waiting.push(release));
+        const held = await new Promise<boolean>((release) => {
+          const timer = setTimeout(() => {
+            const i = this.waiting.indexOf(wake);
+            if (i >= 0) this.waiting.splice(i, 1);
+            release(false);
+          }, this.maxPauseWaitMs);
+          const wake = () => {
+            clearTimeout(timer);
+            release(true);
+          };
+          this.waiting.push(wake);
+        });
         // Stop answered this request while it waited: don't run it.
         if (settled) return await outcome;
+        if (!held) return errorResponse(id, ErrorCodes.PausedByUser, PAUSED_MESSAGE);
       }
       void exec(message).then(
         (response) => settle(response ?? errorResponse(id, ErrorCodes.Internal, "no response")),

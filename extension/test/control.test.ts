@@ -73,6 +73,21 @@ describe("AgentControl", () => {
     expect(exec).not.toHaveBeenCalled();
     expect(control.state.paused).toBe(false);
   });
+
+  it("fails a request held by a long pause with paused_by_user, before the server would time out", async () => {
+    const control = new AgentControl({ maxPauseWaitMs: 30 });
+    control.pause();
+    const exec = vi.fn(async () => ok(1));
+    const held = await control.run({ id: 1, method: "click" }, exec);
+    expect(held).toMatchObject({ id: 1, error: { code: ErrorCodes.PausedByUser, message: expect.stringMatching(/Resume/) } });
+    expect(exec).not.toHaveBeenCalled();
+    expect(control.state).toEqual({ paused: true, pending: 0 });
+    // A later Resume doesn't run it; new requests run again.
+    control.resume();
+    await tick();
+    expect(exec).not.toHaveBeenCalled();
+    expect(await control.run({ id: 2, method: "click" }, exec)).toEqual(ok(1));
+  });
 });
 
 describe("OverlayManager", () => {

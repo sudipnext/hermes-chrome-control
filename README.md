@@ -154,8 +154,9 @@ never touch your real browser profile.
 - **Stop** (control bar or toolbar popup) answers every running and queued request
   with a `stopped_by_user` error, detaches the debugger from all tabs, and fails the
   agent's next call the same way so it learns about it; later calls work again.
-  **Pause** holds new requests until Resume (the MCP server's 30 s request timeout
-  still applies). The toolbar badge shows on / off / `||` (connected, disconnected,
+  **Pause** holds new requests until Resume; a call held longer than 25 s fails with
+  `paused_by_user` (telling the agent to wait for Resume), before the MCP server's 30 s
+  request timeout would. The toolbar badge shows on / off / `||` (connected, disconnected,
   paused); the popup lists the Hermes tabs and has Stop all.
 - **Site approval.** Reading (`screenshot`, `read_page`, `find`, `get_text`,
   `tabs_list`) needs none. The first action (`click`, `type`, `key`, `scroll`, `drag`,
