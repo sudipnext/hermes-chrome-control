@@ -65,6 +65,10 @@ async function build(browser) {
       loader: { ".svg": "text" },
     }),
     esbuild.build({ ...common, target, entryPoints: [join(root, "popup/popup.ts")], outfile: join(outdir, "popup.js"), format: "esm" }),
+    // Firefox's page agent (read_page and synthetic input), injected like the overlay.
+    ...(browser === "firefox"
+      ? [esbuild.build({ ...common, target, entryPoints: [join(root, "src/dom-agent.ts")], outfile: join(outdir, "dom-agent.js"), format: "iife" })]
+      : []),
   ]);
   const manifest = JSON.parse(await readFile(join(root, "manifest.json"), "utf8"));
   const out = browser === "chrome" ? manifest : firefoxManifest(manifest);

@@ -408,13 +408,20 @@ release; until then, load the build temporarily: `about:debugging#/runtime/this-
 native host for Firefox in `~/.mozilla/native-messaging-hosts/` (macOS:
 `~/Library/Application Support/Mozilla/NativeMessagingHosts/`), and `doctor` checks it.
 
-- **What works:** tabs in the "Hermes" group, `navigate`, `screenshot`, `get_text`, `js`,
-  and the whole safety layer: site approval, Allow all sites, the blocklist, Stop and
-  Pause, the control bar.
-- **Not yet:** `click`, `mouse_move`, `drag`, `scroll`, `type`, `key`, `read_page`, `find`,
-  `form_input` and `dialog` return `not_yet_supported_in_firefox`. Firefox has no
-  `chrome.debugger`, so input there will be synthetic DOM events (`status` reports
-  `inputMode: "synthetic"`; Chrome's is `trusted`).
+- **What works:** every tool. Tabs in the "Hermes" group, `navigate`, `screenshot`, `get_text`,
+  `js`, `read_page`/`find` with refs (same tree format as Chrome; same-origin frames
+  expanded, cross-origin ones marked), and the whole safety layer: site approval, Allow
+  all sites, the blocklist, the sensitive-field guard, Stop and Pause, the control bar.
+- **Synthetic input:** Firefox has no `chrome.debugger`, so `click`, `mouse_move`, `drag`,
+  `scroll`, `type`, `key` and `form_input` dispatch DOM events from a content script.
+  Pages see `isTrusted = false`, and results say `inputMode: "synthetic"` (Chrome's input
+  is trusted). Most sites work, including React/Vue controlled inputs. Some don't: a file
+  chooser can't be opened (`untrusted_input_rejected`), and canvas-only apps or pages
+  that check `isTrusted` may ignore the events. Use Chrome for those.
+- **Dialogs:** an extension can't answer Firefox's `alert`/`confirm`/`prompt`, so on Hermes
+  tabs they're replaced in the page. They don't block: the page gets Cancel at once, and
+  the agent sees "a confirm opened … it was dismissed". Calling `dialog` before the step
+  that opens one sets the answer for the next dialog in that tab.
 - **Both browsers at once:** every tool takes an optional `browser` (`"chrome"` or
   `"firefox"`). Without it, tools use the only connected browser; with both connected,
   the one you used last, and the result says which. `status` lists every browser.

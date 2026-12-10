@@ -120,6 +120,11 @@ export const ErrorCodes = {
   NotYetSupportedInFirefox: "not_yet_supported_in_firefox",
   /** The request named a browser that isn't connected, or none is. */
   BrowserNotConnected: "browser_not_connected",
+  /**
+   * Synthetic input (Firefox without WebDriver BiDi) can't do this: file
+   * choosers, apps that ignore untrusted events. Use Chrome or trusted mode.
+   */
+  UntrustedInputRejected: "untrusted_input_rejected",
 } as const;
 
 /**

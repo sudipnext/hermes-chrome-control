@@ -14,6 +14,7 @@ import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { CdpClient } from "../test/integration/cdp.js";
 import { TestBrowser, chromeAvailable, mcpServerEntry, repoRoot, sleep } from "../test/integration/harness.js";
+import { topNavLinks } from "./nav.js";
 
 const SITE = process.env.E2E_SITE ?? "https://presenton.ai";
 const artifacts = join(repoRoot, "e2e/artifacts");
@@ -39,25 +40,6 @@ const hasClass = (n: DomNode, cls: string) => {
   const i = a.indexOf("class");
   return i >= 0 && i % 2 === 0 && a[i + 1]!.split(/\s+/).includes(cls);
 };
-
-/**
- * Links inside the first navigation landmark of a read_page tree, with their
- * targets. Lines look like `- link "Pricing" [e6] url=https://…`, indented
- * under their parent.
- */
-export function topNavLinks(tree: string): Array<{ name: string; ref: string; url?: string }> {
-  const lines = tree.split("\n");
-  const indent = (l: string) => l.length - l.trimStart().length;
-  const start = lines.findIndex((l) => /^\s*(- )?navigation\b/.test(l));
-  if (start < 0) return [];
-  const links: Array<{ name: string; ref: string; url?: string }> = [];
-  for (const line of lines.slice(start + 1)) {
-    if (indent(line) <= indent(lines[start]!)) break;
-    const m = /^\s*(?:- )?link "([^"]+)" \[(e\d+)\](.*)$/.exec(line);
-    if (m && !/offscreen/.test(m[3]!)) links.push({ name: m[1]!, ref: m[2]!, url: /url=(\S+)/.exec(m[3]!)?.[1] });
-  }
-  return links;
-}
 
 describe.skipIf(!chromeAvailable)(`agent flow on ${SITE}`, () => {
   const browser = new TestBrowser("e2e");

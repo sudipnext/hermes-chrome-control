@@ -1,7 +1,7 @@
 // Firefox end to end through the real MCP server (stdio), `browser: "firefox"`:
 // ping, tabs in the "Hermes" group, navigate, screenshot, get_text, the
-// approval prompt, the blocklist, Stop, unsupported tools, and Chrome and
-// Firefox connected at the same time.
+// approval prompt, the blocklist, Stop, and Chrome and Firefox connected at
+// the same time. Page reading and input: firefox-input.test.ts.
 import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { StdioClientTransport } from "@modelcontextprotocol/sdk/client/stdio.js";
 import type { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
@@ -143,16 +143,6 @@ describe.skipIf(!firefoxAvailable)("Firefox through the MCP server", () => {
     const r = await callRaw("get_text", { tabId });
     expect(r.isError, textOf(r)).toBeFalsy();
     expect(textOf(r)).toContain("Hello from the fixture");
-  });
-
-  it("refuses input tools and read_page with not_yet_supported_in_firefox", async () => {
-    for (const [tool, args] of [
-      ["click", { tabId, x: 10, y: 10 }],
-      ["type", { tabId, text: "x" }],
-      ["read_page", { tabId }],
-    ] as const) {
-      expect(await callError(tool, args)).toMatch(/\[not_yet_supported_in_firefox\]/);
-    }
   });
 
   it("asks before js on a new site; Allow once runs it", async () => {
