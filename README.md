@@ -112,7 +112,7 @@ for each failure:
 ```
 ✓ node: v22.12.0 (/usr/bin/node)
 ✓ host manifest (Google Chrome): ~/.config/google-chrome/NativeMessagingHosts/com.sudipnext.hermes_chrome_control.json
-✗ socket: nothing listening on /run/user/1000/hermes-chrome-control.sock
+✗ socket: nothing listening on /run/user/1000/hermes-chrome-control-chrome.sock
     fix: open Chrome and check chrome://extensions: Hermes Chrome Control must be loaded and enabled ...
 ```
 
@@ -159,13 +159,18 @@ Why native messaging and not a localhost WebSocket: Chrome lets only the extensi
 IDs listed in the host manifest talk to the host, so there is no open port and no
 pairing token.
 
-The socket is `hermes-chrome-control.sock` in `$XDG_RUNTIME_DIR`. Chrome starts the
+Each browser has its own socket, `hermes-chrome-control-chrome.sock` and
+`hermes-chrome-control-firefox.sock`, in `$XDG_RUNTIME_DIR`. The native host learns which
+browser started it from its arguments (Firefox passes the add-on ID, Chrome the
+extension origin). For one release the Chrome host also answers on the 0.1.3 name
+`hermes-chrome-control.sock`. Chrome starts the
 host with that variable set, but an MCP client may start the server without it
 (the MCP SDK's stdio transport passes only `HOME`, `PATH`, `SHELL`, `TERM`, `USER` and
 `LOGNAME` by default), so both sides fall back to `/run/user/<uid>` when it is a
 directory owned by you that only you can write to, and only then to a private
-`/tmp/hermes-chrome-control-<uid>/`. `HERMES_CHROME_CONTROL_SOCKET` overrides the path
-for both.
+`/tmp/hermes-chrome-control-<uid>/`. `HERMES_CHROME_CONTROL_SOCKET_CHROME` and
+`HERMES_CHROME_CONTROL_SOCKET_FIREFOX` override the paths for both sides
+(`HERMES_CHROME_CONTROL_SOCKET` still names the Chrome socket).
 
 Shared message shapes (`shared/`): request `{id, method, params}`, response
 `{id, result}` or `{id, error: {code, message}}`, event `{event, data}`. Between the
@@ -393,6 +398,32 @@ never touch your real browser profile.
   `dialog.opened` event. Every tool result then ends with a note naming the open
   dialog, and an action that opens one returns the dialog in its result. Other calls
   on that tab fail with `dialog_open` until the `dialog` tool handles it.
+
+## Firefox (preview)
+
+The same tools work in Firefox 139 or newer. A signed add-on comes with a later
+release; until then, load the build temporarily: `about:debugging#/runtime/this-firefox`
+→ "Load Temporary Add-on" → `extension-firefox/manifest.json` in the install directory
+(or `extension/dist/firefox/manifest.json` in a checkout). The installer registers the
+native host for Firefox in `~/.mozilla/native-messaging-hosts/` (macOS:
+`~/Library/Application Support/Mozilla/NativeMessagingHosts/`), and `doctor` checks it.
+
+- **What works:** tabs in the "Hermes" group, `navigate`, `screenshot`, `get_text`, `js`,
+  and the whole safety layer: site approval, Allow all sites, the blocklist, Stop and
+  Pause, the control bar.
+- **Not yet:** `click`, `mouse_move`, `drag`, `scroll`, `type`, `key`, `read_page`, `find`,
+  `form_input` and `dialog` return `not_yet_supported_in_firefox`. Firefox has no
+  `chrome.debugger`, so input there will be synthetic DOM events (`status` reports
+  `inputMode: "synthetic"`; Chrome's is `trusted`).
+- **Both browsers at once:** every tool takes an optional `browser` (`"chrome"` or
+  `"firefox"`). Without it, tools use the only connected browser; with both connected,
+  the one you used last, and the result says which. `status` lists every browser.
+- **Snap Firefox (Ubuntu):** the snap runs native messaging hosts through the
+  xdg-desktop-portal WebExtensions portal, which reads the same
+  `~/.mozilla/native-messaging-hosts/` manifest, so it needs xdg-desktop-portal with the
+  WebExtensions portal. Check with
+  `busctl --user introspect org.freedesktop.portal.Desktop /org/freedesktop/portal/desktop | grep WebExtensions`.
+  The snap path has not been tested end to end yet.
 
 ## Status
 
